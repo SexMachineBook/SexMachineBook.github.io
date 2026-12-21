@@ -43,6 +43,9 @@ html,body{margin:0;height:100%;font-family:'EB Garamond',Garamond,Georgia,serif;
 .pdfViewer.spread .page{margin:18px 0!important}
 .pdfViewer .spread{margin:0 auto 6px!important}
 .pdfViewer.removePageBorders .page{margin:18px auto!important}
+.flash{position:absolute;left:7%;width:86%;background:rgba(236,213,143,.55);border-left:3px solid #7a1f1f;
+  pointer-events:none;z-index:3;animation:flash 3.2s ease-out forwards}
+@keyframes flash{0%,55%{opacity:1}100%{opacity:0}}
 .annotationLayer .linkAnnotation>a:hover{background:rgba(122,31,31,.12)!important;box-shadow:none}
 #search{padding:10px 18px 8px;border-bottom:1px solid #d8cdb5;display:flex;gap:6px;align-items:center}
 #q{flex:1;font:inherit;font-size:15px;padding:4px 8px;border:1px solid #b9ad93;border-radius:3px;background:#fffaf0;color:var(--ink)}
@@ -108,9 +111,26 @@ const newTab = e => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button
 const destHash = linkService.getDestinationHash.bind(linkService);
 linkService.getDestinationHash = dest => {
   if (Array.isArray(dest) && dest[0] && typeof dest[0] === 'object') {
-    const n = linkService.pdfDocument?.cachedPageNumber(dest[0]); if (n) return '#page=' + n;
+    const n = linkService.pdfDocument?.cachedPageNumber(dest[0]); if (n) return '#page=' + label(n);
   }
   return destHash(dest);
+};
+// arrivée sur une entrée (bibliographie, glossaire, index, thésaurus) : quel que soit l'affichage (page, double
+// page), la page entière est montrée ; l'entrée visée est donc surlignée quelques secondes
+const goDest = linkService.goToDestination.bind(linkService);
+linkService.goToDestination = async dest => {
+  let d = dest;
+  if (typeof d === 'string') d = await doc.getDestination(d);
+  if (!Array.isArray(d) || d[1]?.name !== 'XYZ' || typeof d[3] !== 'number') return goDest(dest);
+  const n = typeof d[0] === 'object' ? (await doc.getPageIndex(d[0])) + 1 : d[0] + 1;
+  linkService.goToPage(n);                     // la page entière (ou la double page), comme on tourne une page
+  setTimeout(() => {
+    const pv = viewer.getPageView(n - 1); if (!pv?.div) return;
+    const [, y] = pv.viewport.convertToViewportPoint(0, d[3] - 6);   // le PDF vise 6 pt au-dessus du haut de l'entrée
+    const f = document.createElement('div'); f.className = 'flash';
+    f.style.top = (y - 1 * pv.viewport.scale) + 'px'; f.style.height = (26 * pv.viewport.scale) + 'px';
+    pv.div.appendChild(f); setTimeout(() => f.remove(), 3400);
+  }, 250);
 };
 container.addEventListener('click', e => {
   if (newTab(e) && e.target.closest('.annotationLayer a[href^="#"]')) e.stopPropagation();   // le navigateur ouvre l'onglet
@@ -118,27 +138,39 @@ container.addEventListener('click', e => {
 
 const meta = await (await fetch('sections.json')).json();
 const doc = await pdfjsLib.getDocument('sex-machine.pdf').promise;
+// numéros imprimés : le PDF porte ses étiquettes de page (i–vi pour le début, puis 1, 2…) ;
+// l'adresse #page=… et le champ « page » parlent en numéros imprimés, pdf.js en rangs de page
+const labels = await doc.getPageLabels();
+const label = n => labels ? labels[n - 1] : String(n);
+const rank = v => { v = String(v).trim(); const k = labels ? labels.indexOf(v) : -1; return k >= 0 ? k + 1 : (parseInt(v) || 1); };
+const toLabels = u => u.replace(/([#&])page=(\d+)/, (m, s, n) => s + 'page=' + label(+n));
+const toRanks = h => h.replace(/(^|&)page=([^&]+)/, (m, s, v) => s + 'page=' + rank(decodeURIComponent(v)));
+const H = { push: history.pushState.bind(history), replace: history.replaceState.bind(history) };
+history.pushState = (st, t, u) => H.push(st, t, u == null ? u : toLabels(String(u)));
+history.replaceState = (st, t, u) => H.replace(st, t, u == null ? u : toLabels(String(u)));
 // références de toutes les pages connues tôt : les liens du livre reçoivent une adresse #page=N
 for (let i = 1; i <= doc.numPages; i++) await doc.getPage(i);
 viewer.setDocument(doc); linkService.setDocument(doc, null);
+if (labels) viewer.setPageLabels(labels);
 eventBus.on('pagesinit', () => {
   viewer.currentScaleValue = 'page-fit'; fit = 'page-fit';
-  const hash = location.hash.slice(1);
+  const hash = toRanks(decodeURIComponent(location.hash.slice(1)));
+  H.replace(history.state, '', location.pathname + location.search + (hash ? '#' + hash : ''));   // PDFHistory lit des rangs
   pdfHistory.initialize({ fingerprint: doc.fingerprints[0], resetHistory: !hash, updateUrl: true });
-  if (hash) linkService.setHash(decodeURIComponent(hash));
+  if (hash) linkService.setHash(hash);
 });
 // une adresse #page=…&search=… (résultat de recherche ouvert dans un nouvel onglet) remplit la recherche
 eventBus.on('findfromurlhash', e => { qin.value = e.query; search(); });
 // adresse modifiée à la main (comme dans le lecteur de pdf.js) ; les retours arrière sont gérés par PDFHistory
-addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h && !pdfHistory.popStateInProgress) linkService.setHash(decodeURIComponent(h)); });
-document.getElementById('tot').textContent = doc.numPages;
+addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h && !pdfHistory.popStateInProgress) linkService.setHash(toRanks(decodeURIComponent(h))); });
+document.getElementById('tot').textContent = label(doc.numPages);
 
 // table latérale : parties, sections, matière de fin, avec les folios du livre
 const toc = document.getElementById('toc');
 const items = [];
-function add(cls, label, folio, page){
-  const a = document.createElement('a'); a.className = cls; a.href = '#page=' + page;
-  a.innerHTML = `<span>${label}</span><span class="n">${folio ?? ''}</span>`;
+function add(cls, text, folio, page){
+  const a = document.createElement('a'); a.className = cls; a.href = '#page=' + label(page);
+  a.innerHTML = `<span>${text}</span><span class="n">${folio ?? ''}</span>`;
   a.onclick = e => { if (newTab(e)) return; e.preventDefault(); linkService.goToPage(page); document.body.classList.remove('open'); };
   toc.appendChild(a); items.push([page, a]);
 }
@@ -156,7 +188,7 @@ for (const s of meta.sections) {
   }
 }
 function mark(p){
-  document.getElementById('num').value = p;
+  document.getElementById('num').value = label(p);
   let best = null; for (const [pg, a] of items) if (pg <= p) best = a;
   items.forEach(([, a]) => a.classList.toggle('on', a === best));
   if (best) best.scrollIntoView({ block: 'nearest' });
@@ -170,7 +202,7 @@ single.onclick = () => { viewer.spreadMode = 0; single.classList.add('on'); spre
 spread.onclick = () => { viewer.spreadMode = 2; spread.classList.add('on'); single.classList.remove('on'); viewer.currentScaleValue = fit; };
 document.getElementById('zin').onclick = () => { viewer.currentScale *= 1.15; fit = viewer.currentScale; };
 document.getElementById('zout').onclick = () => { viewer.currentScale /= 1.15; fit = viewer.currentScale; };
-document.getElementById('num').onchange = e => { const v = parseInt(e.target.value); if (v) linkService.goToPage(v); };
+document.getElementById('num').onchange = e => { if (e.target.value.trim()) linkService.goToPage(rank(e.target.value)); };
 document.getElementById('menu').onclick = () => document.body.classList.toggle('open');
 addEventListener('resize', () => { if (typeof fit === 'string') viewer.currentScaleValue = fit; });
 addEventListener('keydown', e => {
@@ -226,7 +258,7 @@ async function search(){
     const raw = P[p - 1].raw, s0 = Math.max(0, a - 60), s1 = Math.min(raw.length, b + 60);
     const sec = sectionOf(p);
     const where = sec ? (sec.part.startsWith('Part') ? `${sec.part}, ${sec.section}` : sec.section) : '';
-    html += `<a href="#page=${p}&search=${encodeURIComponent(q)}&phrase=true" data-p="${p}"><span class="p">${folio(p)}${where ? ' · ' + esc(where) : ''}</span>` +
+    html += `<a href="#page=${label(p)}&search=${encodeURIComponent(q)}&phrase=true" data-p="${p}"><span class="p">${folio(p)}${where ? ' · ' + esc(where) : ''}</span>` +
       `${s0 > 0 ? '…' : ''}${esc(raw.slice(s0, a))}<mark>${esc(raw.slice(a, b))}</mark>${esc(raw.slice(b, s1))}${s1 < raw.length ? '…' : ''}</a>`;
   });
   if (hits.length > MAX) html += `<div class="more">First ${MAX} shown.</div>`;
