@@ -124,13 +124,34 @@ linkService.goToDestination = async dest => {
   if (!Array.isArray(d) || d[1]?.name !== 'XYZ' || typeof d[3] !== 'number') return goDest(dest);
   const n = typeof d[0] === 'object' ? (await doc.getPageIndex(d[0])) + 1 : d[0] + 1;
   linkService.goToPage(n);                     // la page entière (ou la double page), comme on tourne une page
-  setTimeout(() => {
+  let essais = 0;
+  const surligner = () => {
     const pv = viewer.getPageView(n - 1); if (!pv?.div) return;
-    const [, y] = pv.viewport.convertToViewportPoint(0, d[3] - 6);   // le PDF vise 6 pt au-dessus du haut de l'entrée
+    const sc = pv.viewport.scale;
+    const [, yb] = pv.viewport.convertToViewportPoint(0, d[3] - 16);   // ligne de base du début de l'entrée
+    const spans = [...pv.div.querySelectorAll('.textLayer span')].filter(x => x.textContent.trim());
+    if (!spans.length && essais++ < 20) return setTimeout(surligner, 150);
+    const box = pv.div.getBoundingClientRect();
+    // lignes de la page : haut, bas, marge gauche
+    const L = [];
+    for (const sp of spans) {
+      const r = sp.getBoundingClientRect(), t = r.top - box.top, bo = r.bottom - box.top, g = r.left - box.left;
+      const l = L.find(l => Math.abs(l.t - t) < 3 * sc);
+      if (l) { l.g = Math.min(l.g, g); l.b = Math.max(l.b, bo); } else L.push({t, b: bo, g});
+    }
+    L.sort((p, q) => p.t - q.t);
+    let top = yb - 10 * sc, bas = yb + 16 * sc;                       // repli : deux lignes
+    const i = L.findIndex(l => l.b >= yb - 2 * sc);
+    if (i >= 0) {
+      const g0 = L[i].g; let j = i;
+      while (j + 1 < L.length && L[j + 1].g > g0 + 4 * sc && L[j + 1].t - L[j].b < 8 * sc) j++;   // lignes en retrait de l'entrée
+      top = L[i].t - 2 * sc; bas = L[j].b + 2 * sc;
+    }
     const f = document.createElement('div'); f.className = 'flash';
-    f.style.top = (y - 1 * pv.viewport.scale) + 'px'; f.style.height = (26 * pv.viewport.scale) + 'px';
+    f.style.top = top + 'px'; f.style.height = (bas - top) + 'px';
     pv.div.appendChild(f); setTimeout(() => f.remove(), 3400);
-  }, 250);
+  };
+  setTimeout(surligner, 250);
 };
 container.addEventListener('click', e => {
   if (newTab(e) && e.target.closest('.annotationLayer a[href^="#"]')) e.stopPropagation();   // le navigateur ouvre l'onglet
