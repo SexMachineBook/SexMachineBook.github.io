@@ -1,6 +1,6 @@
 {
- "version": "1",
- "date": "2026-12-23",
+ "version": "3",
+ "date": "2026-12-24",
  "sections": [
   {
    "part": "Part I",
@@ -20,134 +20,134 @@
    "part": "Part I",
    "part_title": "Nothing but the Encounter",
    "section": "II. Improvisation as the Paradigm of Free Joint Action",
-   "folio": 15,
-   "pdf_page": 21
+   "folio": 16,
+   "pdf_page": 22
   },
   {
    "part": "Part I",
    "part_title": "Nothing but the Encounter",
    "section": "III. Sharing the Workspace, Sharing Agency in the Interaction Field",
-   "folio": 18,
-   "pdf_page": 24
+   "folio": 24,
+   "pdf_page": 30
   },
   {
    "part": "Part I",
    "part_title": "Nothing but the Encounter",
    "section": "IV. The Self and the Spiritual as Products of the Interaction Field",
-   "folio": 27,
-   "pdf_page": 33
-  },
-  {
-   "part": "Part I",
-   "part_title": "Nothing but the Encounter",
-   "section": "V. Information Creation, or Spirit Production?",
    "folio": 33,
    "pdf_page": 39
   },
   {
    "part": "Part I",
    "part_title": "Nothing but the Encounter",
+   "section": "V. Information Creation, or Spirit Production?",
+   "folio": 39,
+   "pdf_page": 45
+  },
+  {
+   "part": "Part I",
+   "part_title": "Nothing but the Encounter",
    "section": "VI. An Ethics and a Politics of AI",
-   "folio": 37,
-   "pdf_page": 43
+   "folio": 43,
+   "pdf_page": 49
   },
   {
    "part": "Part I",
    "part_title": "Nothing but the Encounter",
    "section": "Coda: The Constellation",
-   "folio": 40,
-   "pdf_page": 46
-  },
-  {
-   "part": "Part II",
-   "part_title": "Sex Machine",
-   "section": "Part title and epigraph",
-   "folio": 43,
-   "pdf_page": 49
-  },
-  {
-   "part": "Part II",
-   "part_title": "Sex Machine",
-   "section": "Opening",
-   "folio": 44,
-   "pdf_page": 50
-  },
-  {
-   "part": "Part II",
-   "part_title": "Sex Machine",
-   "section": "I. The Subject as Grammatical Prejudice",
    "folio": 46,
    "pdf_page": 52
   },
   {
    "part": "Part II",
    "part_title": "Sex Machine",
+   "section": "Part title and epigraph",
+   "folio": 49,
+   "pdf_page": 55
+  },
+  {
+   "part": "Part II",
+   "part_title": "Sex Machine",
+   "section": "Opening",
+   "folio": 50,
+   "pdf_page": 56
+  },
+  {
+   "part": "Part II",
+   "part_title": "Sex Machine",
+   "section": "I. The Subject as Grammatical Prejudice",
+   "folio": 52,
+   "pdf_page": 58
+  },
+  {
+   "part": "Part II",
+   "part_title": "Sex Machine",
    "section": "II. The Causative Diathesis",
-   "folio": 60,
-   "pdf_page": 66
+   "folio": 66,
+   "pdf_page": 72
   },
   {
    "part": "Part II",
    "part_title": "Sex Machine",
    "section": "III. The Linguistic Turn and the Position of the Subject",
-   "folio": 72,
-   "pdf_page": 78
+   "folio": 78,
+   "pdf_page": 84
   },
   {
    "part": "Part II",
    "part_title": "Sex Machine",
    "section": "IV. The Economy of the Subject",
-   "folio": 96,
-   "pdf_page": 102
+   "folio": 102,
+   "pdf_page": 108
   },
   {
    "part": "Part II",
    "part_title": "Sex Machine",
    "section": "V. The Third Synthesis: The Interactional Field",
-   "folio": 111,
-   "pdf_page": 117
+   "folio": 117,
+   "pdf_page": 123
   },
   {
    "part": "Part II",
    "part_title": "Sex Machine",
    "section": "VI. Coda",
-   "folio": 122,
-   "pdf_page": 128
+   "folio": 128,
+   "pdf_page": 134
   },
   {
    "part": "References",
    "part_title": "",
    "section": "References",
-   "folio": 125,
-   "pdf_page": 131
+   "folio": 131,
+   "pdf_page": 137
   },
   {
    "part": "Back matter",
    "part_title": "",
    "section": "Glossary",
-   "folio": 135,
-   "pdf_page": 141
+   "folio": 141,
+   "pdf_page": 147
   },
   {
    "part": "Back matter",
    "part_title": "",
    "section": "Index of Names",
-   "folio": 149,
-   "pdf_page": 155
+   "folio": 155,
+   "pdf_page": 161
   },
   {
    "part": "Back matter",
    "part_title": "",
    "section": "Thesaurus I: Concepts",
-   "folio": 162,
-   "pdf_page": 168
+   "folio": 168,
+   "pdf_page": 174
   },
   {
    "part": "Back matter",
    "part_title": "",
    "section": "Thesaurus II: Theses",
-   "folio": 170,
-   "pdf_page": 176
+   "folio": 176,
+   "pdf_page": 182
   }
  ]
 }
