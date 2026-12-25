@@ -1,5 +1,5 @@
 {
- "version": "6",
+ "version": "7",
  "date": "2026-12-25",
  "sections": [
   {
@@ -104,57 +104,57 @@
    "part": "Part II",
    "part_title": "Sex Machine",
    "section": "IV. The Economy of the Subject",
-   "folio": 111,
-   "pdf_page": 117
+   "folio": 110,
+   "pdf_page": 116
   },
   {
    "part": "Part II",
    "part_title": "Sex Machine",
    "section": "V. The Third Synthesis: The Interactional Field",
-   "folio": 126,
-   "pdf_page": 132
+   "folio": 125,
+   "pdf_page": 131
   },
   {
    "part": "Part II",
    "part_title": "Sex Machine",
    "section": "VI. Coda",
-   "folio": 137,
-   "pdf_page": 143
+   "folio": 136,
+   "pdf_page": 142
   },
   {
    "part": "References",
    "part_title": "",
    "section": "References",
-   "folio": 141,
-   "pdf_page": 147
+   "folio": 139,
+   "pdf_page": 145
   },
   {
    "part": "Back matter",
    "part_title": "",
    "section": "Glossary",
-   "folio": 151,
-   "pdf_page": 157
+   "folio": 149,
+   "pdf_page": 155
   },
   {
    "part": "Back matter",
    "part_title": "",
    "section": "Index of Names",
-   "folio": 165,
-   "pdf_page": 171
+   "folio": 163,
+   "pdf_page": 169
   },
   {
    "part": "Back matter",
    "part_title": "",
    "section": "Thesaurus I: Concepts",
-   "folio": 178,
-   "pdf_page": 184
+   "folio": 176,
+   "pdf_page": 182
   },
   {
    "part": "Back matter",
    "part_title": "",
    "section": "Thesaurus II: Theses",
-   "folio": 187,
-   "pdf_page": 193
+   "folio": 185,
+   "pdf_page": 191
   }
  ]
 }
