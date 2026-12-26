@@ -203,6 +203,8 @@ for (const s of meta.sections) {
   if (s.part.startsWith('Part')) {
     if (s.part !== cur) { cur = s.part; add('part', `${s.part} — ${s.part_title}`, s.folio, s.pdf_page); }
     if (s.section !== 'Part title and epigraph') add('sec', s.section, s.folio, s.pdf_page);
+  } else if (s.part === 'Introduction') {
+    add('part', 'Introduction', s.folio, s.pdf_page);
   } else {
     if (cur !== 'end') { cur = 'end'; g('At the end of the book'); }
     add('part', s.section, s.folio, s.pdf_page);
