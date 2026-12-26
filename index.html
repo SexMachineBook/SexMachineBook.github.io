@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sex Machine — Interaction Fields and Position of the Subject</title>
-<meta name="description" content="Sex Machine: Interaction Fields and Position of the Subject, by Gérard Assayag & Claude.">
+<meta name="description" content="Sex Machine: Interaction Fields and Position of the Subject, by Gérard Assayag (with Claude).">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/web/pdf_viewer.css">
@@ -74,8 +74,8 @@ body.searching #res{display:block} body.searching #toc{display:none} body.search
     <img src="cover.png" alt="Cover of Sex Machine">
     <h1>Sex Machine</h1>
     <div class="sub">Interaction Fields and Position of the Subject</div>
-    <div class="by">Gérard Assayag &amp; Claude</div>
-    <div class="dl"><a href="sex-machine.pdf" download>PDF</a>·<a href="sex-machine.epub" download>EPUB</a></div>
+    <div class="by">Gérard Assayag (with Claude)</div>
+    <div class="dl"><a href="sex-machine.pdf" download>PDF</a>·<a href="sex-machine.epub" download>EPUB</a>·<a href="#" id="about" title="About the book: back cover">About</a></div>
   </header>
   <div id="search"><input id="q" type="text" placeholder="Search the book…" autocomplete="off" spellcheck="false"><button id="qx" title="Clear">×</button></div>
   <div id="toc"></div>
@@ -197,7 +197,7 @@ function add(cls, text, folio, page){
 }
 const g = t => { const d = document.createElement('div'); d.className = 'grp'; d.textContent = t; toc.appendChild(d); };
 add('part', 'Title page', null, 1);
-add('part', 'Contents', null, 3);
+add('part', 'Contents', null, meta.contents_page || 3);
 let cur = null;
 for (const s of meta.sections) {
   if (s.part.startsWith('Part')) {
@@ -224,6 +224,8 @@ spread.onclick = () => { viewer.spreadMode = 2; spread.classList.add('on'); sing
 document.getElementById('zin').onclick = () => { viewer.currentScale *= 1.15; fit = viewer.currentScale; };
 document.getElementById('zout').onclick = () => { viewer.currentScale /= 1.15; fit = viewer.currentScale; };
 document.getElementById('num').onchange = e => { if (e.target.value.trim()) linkService.goToPage(rank(e.target.value)); };
+// « About » : la quatrième de couverture, dernière page du livre
+document.getElementById('about').onclick = e => { if (newTab(e)) return; e.preventDefault(); linkService.goToPage(doc.numPages); document.body.classList.remove('open'); };
 document.getElementById('menu').onclick = () => document.body.classList.toggle('open');
 addEventListener('resize', () => { if (typeof fit === 'string') viewer.currentScaleValue = fit; });
 addEventListener('keydown', e => {
