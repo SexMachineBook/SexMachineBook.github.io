@@ -324,11 +324,23 @@ function say(t){ document.body.classList.add('searching'); res.innerHTML = `<div
 // score sur les mots (BM25, radicaux sommaires : biological, biologist -> « biolog »), ramené entre 0 et 1
 const VIDES = new Set('the a an of and or to in on is are be it its what how why who does do can could with for by as that this which their there about from at not between into'.split(' '));
 const radical = w => { const r = w.replace(/(ically|ical|ists?|ies|ing|ed|es|al|s|y)$/, ''); return r.length >= 4 ? r : w; };
+const plat = t => [...t.replace(/([a-z])[-\u2010](?=[a-z])/gi, '$1')].map(norm1).join('').replace(/[^a-z0-9]+/g, ' ').trim();
+const termes = q => [...new Set(plat(q).split(' ').filter(w => w.length > 2 && !VIDES.has(w)).map(radical))];
+// début de la phrase du passage qui contient le plus de mots de la question (0 si aucun)
+function debut(q, t){
+  const ts = termes(q); let best = 0, note = 0, pos = 0;
+  for (const ph of t.split(/(?<=[.!?…»”])\s+/)) {
+    const mots = plat(ph).split(' '), n = ts.filter(r => mots.some(w => w.startsWith(r))).length;
+    const at = t.indexOf(ph, pos); pos = at + ph.length;
+    if (n > note) { note = n; best = at; }
+  }
+  return best;
+}
 let corpus = null;
 function lexical(q, passages){
   corpus ??= passages.map(x => [...x.t].map(norm1).join('').match(/[a-z0-9]+/g) ?? []);
   const moy = corpus.reduce((a, w) => a + w.length, 0) / corpus.length;
-  const terms = [...new Set(([...q].map(norm1).join('').match(/[a-z0-9]+/g) ?? []).filter(w => w.length > 2 && !VIDES.has(w)).map(radical))];
+  const terms = termes(q);
   const out = new Float64Array(corpus.length); let max = 0;
   for (const t of terms) {
     const tf = corpus.map(w => w.reduce((n, x) => n + x.startsWith(t), 0));
@@ -348,11 +360,14 @@ async function ask(){
   const scores = E.idx.passages.map((_, i) => { let x = 0; for (let k = 0; k < d; k++) x += out.data[k] * E.V[i * d + k]; return [x / 127, i]; });
   const mots = lexical(q, E.idx.passages);             // les mots de la question comptent aussi (requêtes courtes)
   scores.forEach(x => { x[0] += 0.4 * mots[x[1]]; });
+  const phrase = plat(q);
+  if (phrase.includes(' ')) scores.forEach(x => { if (plat(E.idx.passages[x[1]].t).includes(phrase)) x[0] += 0.3; });
   scores.sort((a, b) => b[0] - a[0]);
   let html = `<div class="count">Closest passages to « ${esc(q)} »</div>`;
   for (const [, i] of scores.slice(0, 10)) {
-    const x = E.idx.passages[i], t = x.t.length > 260 ? x.t.slice(0, 260).replace(/\s+\S*$/, '') + '…' : x.t;
-    html += `<a href="#page=${label(x.p)}" data-p="${x.p}" data-i="${i}"><span class="p">${folio(x.p)} · ${esc(x.s)}</span>${esc(t)}</a>`;
+    const x = E.idx.passages[i], d0 = debut(q, x.t), u = x.t.slice(d0);
+    const t = (d0 ? '…' : '') + (u.length > 260 ? u.slice(0, 260).replace(/\s+\S*$/, '') + '…' : u);
+    html += `<a href="#page=${label(x.p)}" data-p="${x.p}" data-i="${i}" data-d="${d0}"><span class="p">${folio(x.p)} · ${esc(x.s)}</span>${esc(t)}</a>`;
   }
   res.innerHTML = html;
 }
@@ -371,11 +386,11 @@ res.addEventListener('click', e => {
   const a = e.target.closest('a[data-p]'); if (!a || newTab(e)) return; e.preventDefault();
   res.querySelectorAll('a.on').forEach(x => x.classList.remove('on')); a.classList.add('on');
   linkService.goToPage(+a.dataset.p); document.body.classList.remove('open');
-  if (a.dataset.i !== undefined) engine.then(E => showStart(+a.dataset.p, E.idx.passages[+a.dataset.i].t));
+  if (a.dataset.i !== undefined) engine.then(E => showStart(+a.dataset.p, E.idx.passages[+a.dataset.i].t.slice(+a.dataset.d)));
 });
 // surligne sur la page le début du passage trouvé (environ une ligne et demie) ; reste jusqu'au clic suivant
 let wanted = 0;
-function showStart(page, text){
+function showStart(page, text, suite = false){
   document.querySelectorAll('.start').forEach(x => x.remove());
   const flat = t => [...t].map(norm1).join('').replace(/[^a-z0-9]/g, '');
   const key = flat(text).slice(0, 90), ticket = ++wanted;
@@ -391,7 +406,12 @@ function showStart(page, text){
     }
     let at = -1, len = 0;
     for (const size of [90, 40, 20]) { const part = key.slice(0, size); at = n.indexOf(part); len = part.length; if (at >= 0) break; }
-    if (at < 0) { if (tries++ < 25) setTimeout(go, 150); return; }
+    if (at < 0) {
+      tries++;                                 // tant que le texte de la page n'est pas affiché, on attend
+      if (tries < (n.length ? 20 : 100)) setTimeout(go, 150);
+      else if (n.length && !suite && page < doc.numPages) { linkService.goToPage(page + 1); showStart(page + 1, text, true); }   // phrase à la page suivante
+      return;
+    }
     const r = document.createRange();
     r.setStart(...map[at]); r.setEnd(map[at + len - 1][0], map[at + len - 1][1] + 1);
     const box = div.getBoundingClientRect();
