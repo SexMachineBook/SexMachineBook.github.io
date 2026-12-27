@@ -364,8 +364,14 @@ async function ask(){
   if (phrase.includes(' ')) scores.forEach(x => { if (plat(E.idx.passages[x[1]].t).includes(phrase)) x[0] += 0.3; });
   scores.sort((a, b) => b[0] - a[0]);
   let html = `<div class="count">Closest passages to « ${esc(q)} »</div>`;
-  for (const [, i] of scores.slice(0, 10)) {
-    const x = E.idx.passages[i], d0 = debut(q, x.t), u = x.t.slice(d0);
+  // les passages voisins se recouvrent d'une phrase : un voisin d'un passage déjà montré, ou qui commencerait par le
+  // même texte, est écarté
+  const pris = [], vus = [];
+  for (const [, i] of scores) {
+    if (pris.length === 10) break;
+    const x = E.idx.passages[i], d0 = debut(q, x.t), u = x.t.slice(d0), cle = plat(u).slice(0, 80);
+    if (pris.some(j => Math.abs(i - j) === 1) || vus.some(v => v.includes(cle))) continue;
+    pris.push(i); vus.push(plat(x.t));
     const t = (d0 ? '…' : '') + (u.length > 260 ? u.slice(0, 260).replace(/\s+\S*$/, '') + '…' : u);
     html += `<a href="#page=${label(x.p)}" data-p="${x.p}" data-i="${i}" data-d="${d0}"><span class="p">${folio(x.p)} · ${esc(x.s)}</span>${esc(t)}</a>`;
   }
