@@ -327,9 +327,10 @@ const radical = w => { const r = w.replace(/(ically|ical|ists?|ies|ing|ed|es|al|
 const plat = t => [...t.replace(/([a-z])[-\u2010](?=[a-z])/gi, '$1')].map(norm1).join('').replace(/[^a-z0-9]+/g, ' ').trim();
 const termes = q => [...new Set(plat(q).split(' ').filter(w => w.length > 2 && !VIDES.has(w)).map(radical))];
 // début de la phrase du passage qui contient le plus de mots de la question (0 si aucun)
+const PHRASES = /(?<=[.!?…](?:\s?[»”])?)\s+(?=[A-ZÀ-Ý«“])/;
 function debut(q, t){
   const ts = termes(q); let best = 0, note = 0, pos = 0;
-  for (const ph of t.split(/(?<=[.!?…»”])\s+/)) {
+  for (const ph of t.split(PHRASES)) {
     const mots = plat(ph).split(' '), n = ts.filter(r => mots.some(w => w.startsWith(r))).length;
     const at = t.indexOf(ph, pos); pos = at + ph.length;
     if (n > note) { note = n; best = at; }
@@ -381,6 +382,7 @@ function setMode(m){
   semantic = m; mm.classList.toggle('on', m); mw.classList.toggle('on', !m);
   qin.placeholder = m ? 'Ask a question, then press Enter' : 'Search the book…';
   lastQ = ''; res.innerHTML = ''; document.body.classList.remove('searching');
+  cible = null; document.querySelectorAll('.start').forEach(x => x.remove());
   eventBus.dispatch('find', { source: null, type: '', query: '', highlightAll: false });
   if (m) { loadEngine().catch(() => {}); if (qin.value.trim()) ask(); } else search();
   qin.focus();
@@ -392,51 +394,59 @@ res.addEventListener('click', e => {
   const a = e.target.closest('a[data-p]'); if (!a || newTab(e)) return; e.preventDefault();
   res.querySelectorAll('a.on').forEach(x => x.classList.remove('on')); a.classList.add('on');
   linkService.goToPage(+a.dataset.p); document.body.classList.remove('open');
-  if (a.dataset.i !== undefined) engine.then(E => showStart(+a.dataset.p, E.idx.passages[+a.dataset.i].t.slice(+a.dataset.d)));
+  if (a.dataset.i !== undefined) engine.then(E => showStart(+a.dataset.p, E.idx.passages[+a.dataset.i].t.slice(+a.dataset.d).split(PHRASES)[0]));
 });
-// surligne sur la page le début du passage trouvé (environ une ligne et demie) ; reste jusqu'au clic suivant
-let wanted = 0;
-function showStart(page, text, suite = false){
+// surligne sur la page la phrase trouvée, du premier mot au point final ; reste jusqu'au clic suivant.
+// Le dessin suit l'affichage du texte par le lecteur (textlayerrendered) : il est refait si la page est redessinée
+// (saut lointain, zoom, double page), quel que soit le temps que prend l'affichage.
+let cible = null;                                      // { page, key, fin, suite }
+const flat = t => [...t].map(norm1).join('').replace(/[^a-z0-9]/g, '');
+function showStart(page, text){
+  const f = flat(text);
+  cible = { page, key: f.slice(0, 90), fin: f.slice(-30), longueur: f.length, suite: false };
   document.querySelectorAll('.start').forEach(x => x.remove());
-  const flat = t => [...t].map(norm1).join('').replace(/[^a-z0-9]/g, '');
-  const key = flat(text).slice(0, 90), ticket = ++wanted;
-  let tries = 0;
-  const go = () => {
-    if (ticket !== wanted) return;
-    const div = viewer.getPageView(page - 1)?.div, layer = div?.querySelector('.textLayer');
-    let n = ''; const map = [];                       // texte de la page sans espaces ni ponctuation -> (nœud, position)
-    if (layer) {
-      const w = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
-      for (let node; (node = w.nextNode());)
-        for (let k = 0; k < node.data.length; k++) for (const c of flat(node.data[k])) { n += c; map.push([node, k]); }
-    }
-    let at = -1, len = 0;
-    for (const size of [90, 40, 20]) { const part = key.slice(0, size); at = n.indexOf(part); len = part.length; if (at >= 0) break; }
-    if (at < 0) {
-      tries++;                                 // tant que le texte de la page n'est pas affiché, on attend
-      if (tries < (n.length ? 20 : 100)) setTimeout(go, 150);
-      else if (n.length && !suite && page < doc.numPages) { linkService.goToPage(page + 1); showStart(page + 1, text, true); }   // phrase à la page suivante
-      return;
-    }
-    const r = document.createRange();
-    r.setStart(...map[at]); r.setEnd(map[at + len - 1][0], map[at + len - 1][1] + 1);
-    const box = div.getBoundingClientRect();
-    const lines = [];                                  // un seul rectangle par ligne
-    for (const q of r.getClientRects()) {
-      if (!q.width || q.height > 40) continue;
-      const l = lines.find(l => Math.abs(l.t - q.top) < q.height / 2);
-      if (l) { l.l = Math.min(l.l, q.left); l.r = Math.max(l.r, q.right); }
-      else lines.push({ t: q.top, h: q.height, l: q.left, r: q.right });
-    }
-    for (const l of lines) {
-      const m = document.createElement('div'); m.className = 'start';
-      Object.assign(m.style, { left: (l.l - box.left - div.clientLeft) + 'px', top: (l.t - box.top - div.clientTop) + 'px',
-                               width: (l.r - l.l) + 'px', height: l.h + 'px' });
-      div.appendChild(m);
-    }
-  };
-  setTimeout(go, 300);
+  draw(false);
 }
+function draw(complet){                                // complet : le texte de la page est entièrement affiché
+  if (!cible) return;
+  const { page, key } = cible;
+  const div = viewer.getPageView(page - 1)?.div, layer = div?.querySelector('.textLayer');
+  if (!layer) return;
+  let n = ''; const map = [];                          // texte de la page sans espaces ni ponctuation -> (nœud, position)
+  const w = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+  for (let node; (node = w.nextNode());)
+    for (let k = 0; k < node.data.length; k++) for (const c of flat(node.data[k])) { n += c; map.push([node, k]); }
+  let at = -1, len = 0;
+  for (const size of [90, 40, 20]) { const part = key.slice(0, size); at = n.indexOf(part); len = part.length; if (at >= 0) break; }
+  if (at < 0) {                                        // phrase commençant à la page suivante
+    if (complet && n && !cible.suite && page < doc.numPages) { cible.page = page + 1; cible.suite = true; linkService.goToPage(page + 1); draw(false); }
+    return;
+  }
+  div.querySelectorAll('.start').forEach(x => x.remove());
+  let z = n.indexOf(cible.fin, at);                    // fin de la phrase ; sinon (page suivante) le bas de la page
+  if (z >= 0 && z - at < cible.longueur * 1.4) len = z + cible.fin.length - at;
+  else len = Math.min(n.replace(/\d{1,3}$/, '').length - at, cible.longueur);
+  const r = document.createRange();
+  r.setStart(...map[at]); r.setEnd(map[at + len - 1][0], map[at + len - 1][1] + 1);
+  const box = div.getBoundingClientRect();
+  const lines = [];                                    // un seul rectangle par ligne
+  for (const q of r.getClientRects()) {
+    if (!q.width || q.height > box.height / 15) continue;
+    const l = lines.find(l => Math.abs(l.t - q.top) < q.height / 2);
+    if (l) { l.l = Math.min(l.l, q.left); l.r = Math.max(l.r, q.right); }
+    else lines.push({ t: q.top, h: q.height, l: q.left, r: q.right });
+  }
+  for (const l of lines) {
+    const m = document.createElement('div'); m.className = 'start';     // en pourcentage : suit le zoom
+    Object.assign(m.style, { left: (l.l - box.left - div.clientLeft) / div.clientWidth * 100 + '%',
+                             top: (l.t - box.top - div.clientTop) / div.clientHeight * 100 + '%',
+                             width: (l.r - l.l) / div.clientWidth * 100 + '%', height: l.h / div.clientHeight * 100 + '%' });
+    div.appendChild(m);
+  }
+}
+eventBus.on('textlayerrendered', e => { if (cible && e.pageNumber === cible.page) draw(true); });
+// un autre déplacement (table, recherche par mots, retour au mode « words ») efface la cible
+document.getElementById('toc').addEventListener('click', () => { cible = null; });
 
 
 </script>
