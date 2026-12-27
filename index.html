@@ -302,7 +302,7 @@ qin.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(se
 qin.addEventListener('keydown', e => { if (e.key === 'Escape') { qin.value = ''; search(); } });
 document.getElementById('qx').onclick = () => { qin.value = ''; if (semantic) { res.innerHTML = ''; document.body.classList.remove('searching'); } search(); qin.focus();
   eventBus.dispatch('find', { source: null, type: '', query: '', highlightAll: false }); };
-// recherche par le sens : le modèle (anglais, environ 25 Mo) n'est chargé que si le lecteur la choisit ; la question
+// recherche par le sens : le modèle (anglais, environ 57 Mo avec le moteur) n'est chargé que si le lecteur la choisit ; la question
 // reste dans son navigateur. Les vecteurs des passages sont calculés à la fabrication du livre (semantic.json).
 let semantic = false, engine = null;
 const mw = document.getElementById('mw'), mm = document.getElementById('mm');
@@ -354,12 +354,12 @@ async function ask(){
   const q = qin.value.trim(); if (q.length < 3) return;
   say(engine ? 'Searching…' : 'Loading the language model (first time only)…');
   let E; try { E = await loadEngine(); } catch { say('Search by meaning could not be loaded. Check the connection and try again.'); return; }
-  const out = await E.embed(q, { pooling: 'mean', normalize: true });
+  const out = await E.embed((E.idx.prefix ?? '') + q, { pooling: E.idx.pooling ?? 'mean', normalize: true });
   if (!semantic || q !== qin.value.trim()) return;
   const d = E.idx.dim;
   const scores = E.idx.passages.map((_, i) => { let x = 0; for (let k = 0; k < d; k++) x += out.data[k] * E.V[i * d + k]; return [x / 127, i]; });
   const mots = lexical(q, E.idx.passages);             // les mots de la question comptent aussi (requêtes courtes)
-  scores.forEach(x => { x[0] += 0.4 * mots[x[1]]; });
+  scores.forEach(x => { x[0] += (E.idx.poids ?? 0.4) * mots[x[1]]; });
   const phrase = plat(q);
   if (phrase.includes(' ')) scores.forEach(x => { if (plat(E.idx.passages[x[1]].t).includes(phrase)) x[0] += 0.3; });
   scores.sort((a, b) => b[0] - a[0]);
