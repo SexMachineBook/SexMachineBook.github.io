@@ -1,6 +1,6 @@
 {
- "version": "14",
- "date": "2026-12-28",
+ "version": "15",
+ "date": "2026-12-29",
  "contents_page": 7,
  "sections": [
   {
@@ -112,50 +112,50 @@
    "part": "Part II",
    "part_title": "Sex Machine",
    "section": "V. The Third Synthesis: The Interaction Field",
-   "folio": 127,
-   "pdf_page": 135
+   "folio": 129,
+   "pdf_page": 137
   },
   {
    "part": "Part II",
    "part_title": "Sex Machine",
    "section": "VI. Coda",
-   "folio": 138,
-   "pdf_page": 146
+   "folio": 140,
+   "pdf_page": 148
   },
   {
    "part": "References",
    "part_title": "",
    "section": "References",
-   "folio": 141,
-   "pdf_page": 149
+   "folio": 143,
+   "pdf_page": 151
   },
   {
    "part": "Back matter",
    "part_title": "",
    "section": "Glossary",
-   "folio": 151,
-   "pdf_page": 159
+   "folio": 153,
+   "pdf_page": 161
   },
   {
    "part": "Back matter",
    "part_title": "",
    "section": "Index of Names",
-   "folio": 165,
-   "pdf_page": 173
+   "folio": 167,
+   "pdf_page": 175
   },
   {
    "part": "Back matter",
    "part_title": "",
    "section": "Thesaurus I: Concepts",
-   "folio": 178,
-   "pdf_page": 186
+   "folio": 181,
+   "pdf_page": 189
   },
   {
    "part": "Back matter",
    "part_title": "",
    "section": "Thesaurus II: Theses",
-   "folio": 187,
-   "pdf_page": 195
+   "folio": 190,
+   "pdf_page": 198
   }
  ]
 }
