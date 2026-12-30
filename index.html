@@ -321,17 +321,24 @@ function loadEngine(){
   })().catch(err => { engine = null; throw err; });
 }
 function say(t){ document.body.classList.add('searching'); res.innerHTML = `<div class="count">${t}</div>`; }
-// score sur les mots (BM25, radicaux sommaires : biological, biologist -> « biolog »), ramené entre 0 et 1
+// score sur les mots (BM25, radicaux sommaires : biological, biologist -> « biolog » ; poetry, poet -> « poet »), ramené entre 0 et 1
 const VIDES = new Set('the a an of and or to in on is are be it its what how why who does do can could with for by as that this which their there about from at not between into'.split(' '));
-const radical = w => { const r = w.replace(/(ically|ical|ists?|ies|ing|ed|es|al|s|y)$/, ''); return r.length >= 4 ? r : w; };
+const radical = w => { const r = w.replace(/(ically|ical|ists?|ies|ing|ed|es|al|ry|s|y)$/, ''); return r.length >= 4 ? r : w; };
 const plat = t => [...t.replace(/([a-z])[-\u2010](?=[a-z])/gi, '$1')].map(norm1).join('').replace(/[^a-z0-9]+/g, ' ').trim();
-const termes = q => [...new Set(plat(q).split(' ').filter(w => w.length > 2 && !VIDES.has(w)).map(radical))];
+const termes = q => [...new Map(plat(q).split(' ').filter(w => w.length > 2 && !VIDES.has(w)).map(w => [radical(w), w]))];   // [radical, mot]
+// un mot du livre répond à un mot de la question : 1 s'il a le même radical, 0,5 s'il est de la même famille
+// (début commun d'au moins 4 lettres et de 55 % du plus long : percussive, percussionist ; cinematic, cinema)
+const parente = ([r, q], w) => {
+  if (w.startsWith(r)) return 1;
+  let k = 0; while (k < q.length && q[k] === w[k]) k++;
+  return k >= 4 && k >= 0.55 * Math.max(q.length, w.length) ? 0.5 : 0;
+};
 // début de la phrase du passage qui contient le plus de mots de la question (0 si aucun)
 const PHRASES = /(?<=[.!?…](?:\s?[»”])?)\s+(?=[A-ZÀ-Ý«“])/;
 function debut(q, t){
   const ts = termes(q); let best = 0, note = 0, pos = 0;
   for (const ph of t.split(PHRASES)) {
-    const mots = plat(ph).split(' '), n = ts.filter(r => mots.some(w => w.startsWith(r))).length;
+    const mots = plat(ph).split(' '), n = ts.reduce((s, r) => s + mots.reduce((m, w) => Math.max(m, parente(r, w)), 0), 0);
     const at = t.indexOf(ph, pos); pos = at + ph.length;
     if (n > note) { note = n; best = at; }
   }
@@ -344,7 +351,8 @@ function lexical(q, passages){
   const terms = termes(q);
   const out = new Float64Array(corpus.length); let max = 0;
   for (const t of terms) {
-    const tf = corpus.map(w => w.reduce((n, x) => n + x.startsWith(t), 0));
+    const vu = new Map(), val = x => { let v = vu.get(x); if (v === undefined) vu.set(x, v = parente(t, x)); return v; };
+    const tf = corpus.map(w => w.reduce((n, x) => n + val(x), 0));
     const df = tf.filter(Boolean).length, idf = Math.log(1 + (corpus.length - df + 0.5) / (df + 0.5));
     max += idf * 2.2;
     tf.forEach((f, i) => { if (f) out[i] += idf * f * 2.2 / (f + 1.2 * (0.25 + 0.75 * corpus[i].length / moy)); });
@@ -362,7 +370,14 @@ async function ask(){
   const mots = lexical(q, E.idx.passages);             // les mots de la question comptent aussi (requêtes courtes)
   scores.forEach(x => { x[0] += (E.idx.poids ?? 0.4) * mots[x[1]]; });
   const phrase = plat(q);
-  if (phrase.includes(' ')) scores.forEach(x => { if (plat(E.idx.passages[x[1]].t).includes(phrase)) x[0] += 0.3; });
+  // les mots de la question, dans l'ordre et à la terminaison près : « sound poetry » trouve « sound poet »
+  const ms = phrase.split(' '), pleins = ms.filter(w => w.length > 2 && !VIDES.has(w));
+  const suite = ms.length > 1 && pleins.length === ms.length ? new RegExp('\\b' + ms.map(radical).join('\\w* ')) : null;
+  scores.forEach(x => {
+    const t = plat(E.idx.passages[x[1]].t);
+    if (suite ? suite.test(t) : phrase.includes(' ') && t.includes(phrase)) x[0] += 0.3;
+    if (pleins.length) { const W = new Set(t.split(' ')); x[0] += 0.05 * pleins.filter(w => W.has(w)).length / pleins.length; }   // mot exact
+  });
   scores.sort((a, b) => b[0] - a[0]);
   let html = `<div class="count">Closest passages to « ${esc(q)} »</div>`;
   // deux résultats ne commencent jamais par le même texte
