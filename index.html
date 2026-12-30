@@ -311,80 +311,101 @@ function loadEngine(){
     // bibliothèque, moteur et modèle sont hébergés avec le site : aucun serveur extérieur pour la recherche
     const [{ pipeline, env }, idx] = await Promise.all([
       import('./vendor/transformers.min.js'),
-      fetch('semantic.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('index'); return r.json(); })]);
+      fetch('semantic.json?2', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('index'); return r.json(); })]);
     env.allowRemoteModels = false; env.allowLocalModels = true;
     env.localModelPath = new URL('models/', location.href).pathname;
     env.backends.onnx.wasm.wasmPaths = new URL('vendor/', location.href).href;
     const embed = await pipeline('feature-extraction', idx.model, { dtype: 'q8' });
-    const V = new Int8Array(Uint8Array.from(atob(idx.vectors), c => c.charCodeAt(0)).buffer);
-    return { embed, idx, V };
+    const octets = t => new Int8Array(Uint8Array.from(atob(t), c => c.charCodeAt(0)).buffer);
+    return { embed, idx, V: octets(idx.vectors), M: octets(idx.motsVecteurs) };   // passages, mots du livre
   })().catch(err => { engine = null; throw err; });
 }
 function say(t){ document.body.classList.add('searching'); res.innerHTML = `<div class="count">${t}</div>`; }
-// score sur les mots (BM25, radicaux sommaires : biological, biologist -> « biolog » ; poetry, poet -> « poet »), ramené entre 0 et 1
+// Classement (choisi le 2026-12-30 sur un jeu de 240 questions : tmp/jeu_test/), sans règle propre à des mots. Trois notes :
+// le sens du passage entier ; le sens de chaque mot de la question comparé à chaque mot du livre (movie, film) ;
+// les morceaux de 3 à 5 lettres (mots composés, terminaisons, fautes de frappe).
 const VIDES = new Set('the a an of and or to in on is are be it its what how why who does do can could with for by as that this which their there about from at not between into'.split(' '));
-const radical = w => { const r = w.replace(/(ically|ical|ists?|ies|ing|ed|es|al|ry|s|y)$/, ''); return r.length >= 4 ? r : w; };
 const plat = t => [...t.replace(/([a-z])[-\u2010](?=[a-z])/gi, '$1')].map(norm1).join('').replace(/[^a-z0-9]+/g, ' ').trim();
-const termes = q => [...new Map(plat(q).split(' ').filter(w => w.length > 2 && !VIDES.has(w)).map(w => [radical(w), w]))];   // [radical, mot]
-// un mot du livre répond à un mot de la question : 1 s'il a le même radical, 0,5 s'il est de la même famille
-// (début commun d'au moins 4 lettres et de 55 % du plus long : percussive, percussionist ; cinematic, cinema)
-const parente = ([r, q], w) => {
-  if (w.startsWith(r)) return 1;
-  let k = 0; while (k < q.length && q[k] === w[k]) k++;
-  return k >= 4 && k >= 0.55 * Math.max(q.length, w.length) ? 0.5 : 0;
-};
-// début de la phrase du passage qui contient le plus de mots de la question (0 si aucun)
+const motsDe = t => plat(t).split(' ').filter(w => w.length > 2 && !VIDES.has(w));
+const lettres = t => motsDe(t).flatMap(w => { const x = `_${w}_`, o = []; for (const k of [3, 4, 5]) for (let i = 0; i + k <= x.length; i++) o.push(x.slice(i, i + k)); return o; });
 const PHRASES = /(?<=[.!?…](?:\s?[»”])?)\s+(?=[A-ZÀ-Ý«“])/;
-function debut(q, t){
-  const ts = termes(q); let best = 0, note = 0, pos = 0;
+const PROPOSITIONS = /(?<=[.!?…;])\s+|(?<=[.!?…][»”])\s+|(?<=[.!?…] [»”])\s+/;
+const SEUIL = 0.75, POIDS_LETTRES = 0.1, POIDS_MOTS = 0.4, POIDS_PROPOSITIONS = 0.4;
+const rarete = (n, df) => Math.log(1 + (n - df + 0.5) / (df + 0.5));
+function compter(liste){ const m = new Map(); for (const x of liste) m.set(x, (m.get(x) ?? 0) + 1); return m; }
+let table = null;
+function indexer(passages){                            // une fois, au premier appel
+  const inv = () => new Map(), ajoute = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
+  const longueur = x => { const m = x.reduce((a, b) => a + b, 0) / x.length; return x.map(l => 0.25 + 0.75 * l / m); };
+  const mots = inv(), props = inv(), gram = inv(), lm = [], lg = [], own = [];
+  passages.forEach((p, i) => {
+    const w = motsDe(p.t), g = lettres(p.t); lm.push(w.length); lg.push(g.length);
+    for (const [k, n] of compter(w)) ajoute(mots, k, [i, n]);
+    for (const [k, n] of compter(g)) ajoute(gram, k, [i, n]);
+    for (const ph of p.t.split(PROPOSITIONS)) if (ph.trim().split(/\s+/).length >= 4) {
+      for (const k of new Set(motsDe(ph))) ajoute(props, k, own.length);
+      own.push(i);
+    }
+  });
+  return { n: passages.length, mots, props, gram, lm: longueur(lm), lg: longueur(lg), own };
+}
+function noteLettres(q, I){
+  const o = new Float64Array(I.n);
+  for (const g of new Set(lettres(q))) { const l = I.gram.get(g); if (!l) continue;
+    const r = rarete(I.n, l.length); for (const [i, f] of l) o[i] += r * f * 2.2 / (f + 1.2 * I.lg[i]); }
+  const m = Math.max(...o); return m > 0 ? o.map(x => x / m) : o;
+}
+const proches = new Map();
+async function motsProches(w, E){                      // mots du livre proches par le sens, avec leur force de 0 à 1
+  if (proches.has(w)) return proches.get(w);
+  const v = (await E.embed(w, { pooling: E.idx.pooling, normalize: true })).data, d = E.idx.dim, m = new Map();
+  E.idx.mots.forEach((x, i) => { let s = 0; for (let k = 0; k < d; k++) s += v[k] * E.M[i * d + k];
+    const g = x === w ? 1 : Math.min(1, (s / 127 - SEUIL) / (1 - SEUIL)); if (g > 0) m.set(x, g); });
+  proches.set(w, m); return m;
+}
+async function noteMots(q, I, E){
+  const passage = new Float64Array(I.n), prop = new Float64Array(I.own.length), cles = []; let total = 0;
+  for (const w of new Set(motsDe(q))) {
+    const voisins = await motsProches(w, E); if (!voisins.size) continue;
+    const tf = new Float64Array(I.n), max = new Float64Array(I.n), z = new Float64Array(prop.length);
+    for (const [x, g] of voisins) {
+      for (const [i, n] of I.mots.get(x) ?? []) { tf[i] += g * n; if (g > max[i]) max[i] = g; }
+      for (const s of I.props.get(x) ?? []) if (g > z[s]) z[s] = g;
+    }
+    const r = rarete(I.n, max.reduce((a, b) => a + b, 0)); total += r; cles.push([voisins, r]);
+    tf.forEach((f, i) => { if (f) passage[i] += r * f / (f + 1.2 * I.lm[i]); });
+    z.forEach((g, s) => { prop[s] += r * g; });
+  }
+  const meilleure = new Float64Array(I.n); prop.forEach((x, s) => { if (x > meilleure[I.own[s]]) meilleure[I.own[s]] = x; });
+  return { passage: passage.map(x => total ? x / total : 0), prop: meilleure.map(x => total ? x / total : 0), cles };
+}
+// début de la phrase du passage qui répond le mieux aux mots de la question (0 si aucune)
+function debut(cles, t){
+  let best = 0, note = 0, pos = 0;
   for (const ph of t.split(PHRASES)) {
-    const mots = plat(ph).split(' '), n = ts.reduce((s, r) => s + mots.reduce((m, w) => Math.max(m, parente(r, w)), 0), 0);
+    const w = motsDe(ph), n = cles.reduce((s, [v, r]) => s + r * w.reduce((m, x) => Math.max(m, v.get(x) ?? 0), 0), 0);
     const at = t.indexOf(ph, pos); pos = at + ph.length;
     if (n > note) { note = n; best = at; }
   }
   return best;
-}
-let corpus = null;
-function lexical(q, passages){
-  corpus ??= passages.map(x => [...x.t].map(norm1).join('').match(/[a-z0-9]+/g) ?? []);
-  const moy = corpus.reduce((a, w) => a + w.length, 0) / corpus.length;
-  const terms = termes(q);
-  const out = new Float64Array(corpus.length); let max = 0;
-  for (const t of terms) {
-    const vu = new Map(), val = x => { let v = vu.get(x); if (v === undefined) vu.set(x, v = parente(t, x)); return v; };
-    const tf = corpus.map(w => w.reduce((n, x) => n + val(x), 0));
-    const df = tf.filter(Boolean).length, idf = Math.log(1 + (corpus.length - df + 0.5) / (df + 0.5));
-    max += idf * 2.2;
-    tf.forEach((f, i) => { if (f) out[i] += idf * f * 2.2 / (f + 1.2 * (0.25 + 0.75 * corpus[i].length / moy)); });
-  }
-  return out.map(x => max ? x / max : 0);
 }
 async function ask(){
   const q = qin.value.trim(); if (q.length < 3) return;
   say(engine ? 'Searching…' : 'Loading the language model (first time only)…');
   let E; try { E = await loadEngine(); } catch { say('Search by meaning could not be loaded. Check the connection and try again.'); return; }
   const out = await E.embed((E.idx.prefix ?? '') + q, { pooling: E.idx.pooling ?? 'mean', normalize: true });
+  table ??= indexer(E.idx.passages);
+  const M = await noteMots(q, table, E), L = noteLettres(q, table), d = E.idx.dim;
   if (!semantic || q !== qin.value.trim()) return;
-  const d = E.idx.dim;
-  const scores = E.idx.passages.map((_, i) => { let x = 0; for (let k = 0; k < d; k++) x += out.data[k] * E.V[i * d + k]; return [x / 127, i]; });
-  const mots = lexical(q, E.idx.passages);             // les mots de la question comptent aussi (requêtes courtes)
-  scores.forEach(x => { x[0] += (E.idx.poids ?? 0.4) * mots[x[1]]; });
-  const phrase = plat(q);
-  // les mots de la question, dans l'ordre et à la terminaison près : « sound poetry » trouve « sound poet »
-  const ms = phrase.split(' '), pleins = ms.filter(w => w.length > 2 && !VIDES.has(w));
-  const suite = ms.length > 1 && pleins.length === ms.length ? new RegExp('\\b' + ms.map(radical).join('\\w* ')) : null;
-  scores.forEach(x => {
-    const t = plat(E.idx.passages[x[1]].t);
-    if (suite ? suite.test(t) : phrase.includes(' ') && t.includes(phrase)) x[0] += 0.3;
-    if (pleins.length) { const W = new Set(t.split(' ')); x[0] += 0.05 * pleins.filter(w => W.has(w)).length / pleins.length; }   // mot exact
-  });
+  const scores = E.idx.passages.map((_, i) => { let x = 0; for (let k = 0; k < d; k++) x += out.data[k] * E.V[i * d + k];
+    return [x / 127 + POIDS_LETTRES * L[i] + POIDS_MOTS * M.passage[i] + POIDS_PROPOSITIONS * M.prop[i], i]; });
   scores.sort((a, b) => b[0] - a[0]);
   let html = `<div class="count">Closest passages to « ${esc(q)} »</div>`;
   // deux résultats ne commencent jamais par le même texte
   const pris = [], vus = [];
   for (const [, i] of scores) {
     if (pris.length === 10) break;
-    const x = E.idx.passages[i], d0 = debut(q, x.t), u = x.t.slice(d0), cle = plat(u).slice(0, 80);
+    const x = E.idx.passages[i], d0 = debut(M.cles, x.t), u = x.t.slice(d0), cle = plat(u).slice(0, 80);
     if (vus.some(v => v.includes(cle))) continue;
     pris.push(i); vus.push(plat(x.t));
     const t = (d0 ? '…' : '') + (u.length > 260 ? u.slice(0, 260).replace(/\s+\S*$/, '') + '…' : u);
