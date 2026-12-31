@@ -164,8 +164,8 @@ container.addEventListener('click', e => {
   if (newTab(e) && e.target.closest('.annotationLayer a[href^="#"]')) e.stopPropagation();   // le navigateur ouvre l'onglet
 }, true);
 
-const meta = await (await fetch('sections.json?2cfed2bf')).json();
-const doc = await pdfjsLib.getDocument('sex-machine.pdf?5bf2469f').promise;
+const meta = await (await fetch('sections.json?536d37bc')).json();
+const doc = await pdfjsLib.getDocument('sex-machine.pdf?e26202b8').promise;
 // numéros imprimés : le PDF porte ses étiquettes de page (i–vi pour le début, puis 1, 2…) ;
 // l'adresse #page=… et le champ « page » parlent en numéros imprimés, pdf.js en rangs de page
 const labels = await doc.getPageLabels();
