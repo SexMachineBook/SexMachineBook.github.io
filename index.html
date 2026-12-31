@@ -340,7 +340,7 @@ const SEUIL = 0.75, SEUIL_FORME = 0.5, POIDS_MOTS = 0.2, POIDS_PROPOSITIONS = 0.
 const rarete = (n, df) => Math.log(1 + (n - df + 0.5) / (df + 0.5));
 function compter(liste){ const m = new Map(); for (const x of liste) m.set(x, (m.get(x) ?? 0) + 1); return m; }
 let table = null;
-const lieux = new Map();                               // résultat affiché -> place de sa phrase dans le livre
+const lieux = new Map();                               // résultat affiché -> place de son passage dans le livre
 function indexer(passages){                            // une fois, au premier appel
   const inv = () => new Map(), ajoute = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
   const longueur = x => { const m = x.reduce((a, b) => a + b, 0) / x.length; return x.map(l => 0.25 + 0.75 * l / m); };
@@ -369,7 +369,7 @@ async function motsProches(w, E){                      // mots du livre proches 
   proches.set(w, m); return m;
 }
 async function noteMots(q, I, E){
-  const passage = new Float64Array(I.n), prop = new Float64Array(I.own.length), cles = []; let total = 0;
+  const passage = new Float64Array(I.n), prop = new Float64Array(I.own.length); let total = 0;
   for (const w of new Set(motsDe(q))) {
     const voisins = await motsProches(w, E); if (!voisins.size) continue;
     const tf = new Float64Array(I.n), max = new Float64Array(I.n), z = new Float64Array(prop.length);
@@ -377,12 +377,12 @@ async function noteMots(q, I, E){
       for (const [i, n] of I.mots.get(x) ?? []) { tf[i] += g * n; if (g > max[i]) max[i] = g; }
       for (const s of I.props.get(x) ?? []) if (g > z[s]) z[s] = g;
     }
-    const r = rarete(I.n, max.reduce((a, b) => a + b, 0)); total += r; cles.push([voisins, r]);
+    const r = rarete(I.n, max.reduce((a, b) => a + b, 0)); total += r;
     tf.forEach((f, i) => { if (f) passage[i] += r * f / (f + 1.2 * I.lm[i]); });
     z.forEach((g, s) => { prop[s] += r * g; });
   }
   const meilleure = new Float64Array(I.n); prop.forEach((x, s) => { if (x > meilleure[I.own[s]]) meilleure[I.own[s]] = x; });
-  return { passage: passage.map(x => total ? x / total : 0), prop: meilleure.map(x => total ? x / total : 0), cles };
+  return { passage: passage.map(x => total ? x / total : 0), prop: meilleure.map(x => total ? x / total : 0) };
 }
 // phrases complètes d'un passage : [début, fin]. On ne coupe ni après une initiale ou une abréviation (Donald W. Winnicott,
 // chap. IV), ni à l'intérieur d'une citation ou d'une parenthèse encore ouverte.
@@ -405,16 +405,7 @@ function phrases(t){
   }
   return out;
 }
-// la phrase du passage qui répond le mieux aux mots de la question (la première si aucune)
-function meilleurePhrase(cles, t){
-  const l = phrases(t); let best = l[0], note = 0;
-  for (const x of l) {
-    const w = motsDe(t.slice(...x)), n = cles.reduce((s, [v, r]) => s + r * w.reduce((m, y) => Math.max(m, v.get(y) ?? 0), 0), 0);
-    if (n > note) { note = n; best = x; }
-  }
-  return best;
-}
-// place d'une phrase dans le livre : [{ page, de, texte }], position et texte sur chaque page, sans espaces ni ponctuation
+// place d'un passage dans le livre : [{ page, de, texte }], position et texte sur chaque page, sans espaces ni ponctuation
 let reperes = null;
 function reperer(T){
   if (reperes) return reperes;
@@ -469,11 +460,11 @@ async function ask(){
   const pris = [], vus = []; lieux.clear();
   for (const [note, i] of scores) {
     if (pris.length === 10) break;
-    const x = E.idx.passages[i], ph = meilleurePhrase(M.cles, x.t), d0 = ph[0], u = x.t.slice(d0), cle = plat(u).slice(0, 80);
+    const x = E.idx.passages[i], u = x.t, cle = plat(u).slice(0, 80);
     if (vus.some(v => v.includes(cle))) continue;
-    const ou = place(T, x.t, x.p, ph), page = ou ? ou[0].page : x.p;   // la page où commence la phrase
+    const ou = place(T, x.t, x.p, [0, x.t.length]), page = ou ? ou[0].page : x.p;   // tout le passage est surligné (Gérard, 2026-12-31)
     lieux.set(i, ou); pris.push(i); vus.push(plat(x.t));
-    const t = (d0 ? '…' : '') + (u.length > 260 ? u.slice(0, 260).replace(/\s+\S*$/, '') + '…' : u);
+    const t = (u.length > 260 ? u.slice(0, 260).replace(/\s+\S*$/, '') + '…' : u);
     html += `<a href="#page=${label(page)}" data-p="${page}" data-i="${i}"><span class="p">${folio(page)} · ${esc(x.s)}</span><span class="conf">confidence ${Math.round(100 * confiance(note))}%</span>${esc(t)}</a>`;
   }
   res.innerHTML = html;
@@ -497,7 +488,7 @@ res.addEventListener('click', e => {
   if (a.dataset.i !== undefined && lieux.get(+a.dataset.i)) surligner(lieux.get(+a.dataset.i));
   if (a.dataset.h !== undefined) loadText().then(T => { const l = placeOccurrence(T, trouves[+a.dataset.h]); if (l.length) surligner(l); });
 });
-// surligne la phrase trouvée en entier, du premier mot au point final, y compris quand elle continue à la page suivante ;
+// surligne le passage trouvé en entier, du premier mot au point final, y compris quand elle continue à la page suivante ;
 // reste jusqu'au clic suivant. Le dessin suit l'affichage du texte par le lecteur (textlayerrendered) : il est refait si la
 // page est redessinée (saut lointain, zoom, double page), quel que soit le temps que prend l'affichage.
 let cible = null;                                      // [{ page, de, texte }], donné par « place »
