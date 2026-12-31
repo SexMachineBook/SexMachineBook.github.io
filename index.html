@@ -54,7 +54,8 @@ html,body{margin:0;height:100%;font-family:'EB Garamond',Garamond,Georgia,serif;
 #mode{display:flex;gap:6px;padding:7px 18px 0;font-size:13px;color:#7d7462;align-items:baseline}
 #mode button{font:inherit;background:none;border:1px solid transparent;border-radius:3px;padding:0 7px;color:#7d7462;cursor:pointer}
 #mode button.on{border-color:var(--red);color:var(--red)}
-.start{position:absolute;background:rgba(236,190,60,.42);border-radius:2px;pointer-events:none;mix-blend-mode:multiply}
+.start,.mot{position:absolute;background:rgba(236,190,60,.42);border-radius:2px;pointer-events:none;mix-blend-mode:multiply}
+.mot{background:rgba(226,130,30,.5)}
 #res{flex:1;overflow-y:auto;padding:4px 0 30px;display:none}
 body.searching #res{display:block} body.searching #toc{display:none} body.searching #qx{visibility:visible}
 #res .count{padding:8px 22px 6px;font-size:14px;color:#5c5444;border-bottom:1px solid #e2d7bf}
@@ -317,13 +318,13 @@ function loadEngine(){
     // bibliothèque, moteur et modèle sont hébergés avec le site : aucun serveur extérieur pour la recherche
     const [{ pipeline, env }, idx] = await Promise.all([
       import('./vendor/transformers.min.js'),
-      fetch('semantic.json?3', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('index'); return r.json(); })]);
+      fetch('semantic.json?4', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('index'); return r.json(); })]);
     env.allowRemoteModels = false; env.allowLocalModels = true;
     env.localModelPath = new URL('models/', location.href).pathname;
     env.backends.onnx.wasm.wasmPaths = new URL('vendor/', location.href).href;
     const embed = await pipeline('feature-extraction', idx.model, { dtype: 'q8' });
     const octets = t => new Int8Array(Uint8Array.from(atob(t), c => c.charCodeAt(0)).buffer);
-    return { embed, idx, V: octets(idx.vectors), M: octets(idx.motsVecteurs) };   // passages, mots du livre
+    return { embed, idx, V: octets(idx.vectors), M: octets(idx.motsVecteurs), P: octets(idx.phrasesVecteurs) };   // passages, mots du livre, phrases deux à deux
   })().catch(err => { engine = null; throw err; });
 }
 function say(t){ document.body.classList.add('searching'); res.innerHTML = `<div class="count">${t}</div>`; }
@@ -336,7 +337,7 @@ const motsDe = t => plat(t).split(' ').filter(w => w.length > 2 && !VIDES.has(w)
 const trois = w => compter([...`_${w}_`].map((_, i, x) => x.slice(i, i + 3).join('')).filter(x => x.length === 3));
 const PHRASES = /(?<=[.!?…](?:\s?[»”])?)\s+(?=[A-ZÀ-Ý«“])/;
 const PROPOSITIONS = /(?<=[.!?…;])\s+|(?<=[.!?…][»”])\s+|(?<=[.!?…] [»”])\s+/;
-const SEUIL = 0.75, SEUIL_FORME = 0.5, POIDS_MOTS = 0.2, POIDS_PROPOSITIONS = 0.2;
+const SEUIL = 0.75, SEUIL_FORME = 0.5, MARQUE = 0.5, POIDS_MOTS = 0.2, POIDS_QUESTION = 0.1, COURTE = 2, COMMUN = 0.25;
 const rarete = (n, df) => Math.log(1 + (n - df + 0.5) / (df + 0.5));
 function compter(liste){ const m = new Map(); for (const x of liste) m.set(x, (m.get(x) ?? 0) + 1); return m; }
 let table = null;
@@ -361,15 +362,16 @@ async function motsProches(w, E){                      // mots du livre proches 
   if (proches.has(w)) return proches.get(w);
   formes ??= E.idx.mots.map(x => [trois(x), x.length]);
   const v = (await E.embed(w, { pooling: E.idx.pooling, normalize: true })).data, d = E.idx.dim, m = new Map(), T = trois(w);
+  const connu = E.idx.mots.includes(w);                // les lettres ne servent qu'aux mots absents du livre (De Jaeger) : sinon « improves » tire « improvises »
   E.idx.mots.forEach((x, i) => {
     let s = 0, c = 0; for (let k = 0; k < d; k++) s += v[k] * E.M[i * d + k];
     const [F, n] = formes[i]; for (const [k, a] of T) c += Math.min(a, F.get(k) ?? 0);
-    const sens = (s / 127 - SEUIL) / (1 - SEUIL), forme = (2 * c / (w.length + n) - SEUIL_FORME) / (1 - SEUIL_FORME);
+    const sens = (s / 127 - SEUIL) / (1 - SEUIL), forme = connu ? 0 : (2 * c / (w.length + n) - SEUIL_FORME) / (1 - SEUIL_FORME);
     const g = x === w ? 1 : Math.min(1, Math.max(sens, forme)); if (g > 0) m.set(x, g); });
   proches.set(w, m); return m;
 }
 async function noteMots(q, I, E){
-  const passage = new Float64Array(I.n), prop = new Float64Array(I.own.length); let total = 0;
+  const passage = new Float64Array(I.n), prop = new Float64Array(I.own.length); let total = 0; const marques = new Set();
   for (const w of new Set(motsDe(q))) {
     const voisins = await motsProches(w, E); if (!voisins.size) continue;
     const tf = new Float64Array(I.n), max = new Float64Array(I.n), z = new Float64Array(prop.length);
@@ -378,11 +380,13 @@ async function noteMots(q, I, E){
       for (const s of I.props.get(x) ?? []) if (g > z[s]) z[s] = g;
     }
     const r = rarete(I.n, max.reduce((a, b) => a + b, 0)); total += r;
+    const seuil = Math.max(0.2, Math.min(MARQUE, 0.8 * Math.max(...voisins.values())));   // à marquer : les très proches, sinon les plus proches
+    for (const [x, g] of voisins) if (g >= seuil) marques.add(x);
     tf.forEach((f, i) => { if (f) passage[i] += r * f / (f + 1.2 * I.lm[i]); });
     z.forEach((g, s) => { prop[s] += r * g; });
   }
   const meilleure = new Float64Array(I.n); prop.forEach((x, s) => { if (x > meilleure[I.own[s]]) meilleure[I.own[s]] = x; });
-  return { passage: passage.map(x => total ? x / total : 0), prop: meilleure.map(x => total ? x / total : 0) };
+  return { passage: passage.map(x => total ? x / total : 0), prop: meilleure.map(x => total ? x / total : 0), marques };
 }
 // phrases complètes d'un passage : [début, fin]. On ne coupe ni après une initiale ou une abréviation (Donald W. Winnicott,
 // chap. IV), ni à l'intérieur d'une citation ou d'une parenthèse encore ouverte.
@@ -438,6 +442,14 @@ function place(T, passage, page, [a, b]){
   }
   return morceaux(at, fin, page);
 }
+// mots du passage à marquer (mots de la recherche et mots très proches) : [début, fin] dans le texte du passage
+const aMarquer = (t, marques) => [...t.matchAll(/[\p{L}\p{N}]+(?:[-\u2010]\p{L}+)*/gu)].filter(m => marques.has(plat(m[0]))).map(m => [m.index, m.index + m[0].length]);
+// les mêmes mots, sur chaque page où tombe le passage : positions sans espaces ni ponctuation, comme « place »
+function placerMots(ou, t, mots){
+  const tout = ou.map(x => x.texte).join(''); let d = 0;
+  const pos = mots.flatMap(([a, b]) => { const w = flat(t.slice(a, b)), k = tout.indexOf(w, flat(t.slice(0, a)).length); return k >= 0 && k - flat(t.slice(0, a)).length < 6 ? [[k, k + w.length]] : []; });
+  for (const x of ou) { const f = d + x.texte.length; x.mots = pos.filter(([a, b]) => a < f && b > d).map(([a, b]) => [Math.max(a, d) - d, Math.min(b, f) - d]); d = f; }
+}
 async function ask(){
   const q = qin.value.trim(); if (q.length < 3) return;
   say(engine ? 'Searching…' : 'Loading the language model (first time only)…');
@@ -446,14 +458,21 @@ async function ask(){
   table ??= indexer(E.idx.passages);
   const M = await noteMots(q, table, E), d = E.idx.dim;
   if (!semantic || q !== qin.value.trim()) return;
-  const scores = E.idx.passages.map((_, i) => { let x = 0; for (let k = 0; k < d; k++) x += out.data[k] * E.V[i * d + k];
-    return [x / 127 + POIDS_MOTS * M.passage[i] + POIDS_PROPOSITIONS * M.prop[i], i]; });
-  // confiance : probabilité que le passage réponde, calée sur les 338 questions du jeu de test (tmp/jeu_sens2/final.py) ;
-  // à recaler si les poids, le seuil ou le modèle changent
-  const sens = scores.map(([x, i]) => x - POIDS_MOTS * M.passage[i] - POIDS_PROPOSITIONS * M.prop[i]);
-  const moyen = sens.reduce((a, b) => a + b, 0) / sens.length, pic = Math.max(...sens) - moyen;
-  const parMots = Math.max(...scores.map(([, i]) => POIDS_MOTS * M.passage[i] + POIDS_PROPOSITIONS * M.prop[i]));
-  const confiance = x => 1 / (1 + Math.exp(-(22.016 * x - 28.615 * moyen - 14.012 * pic - 5.078 * parMots + 0.378)));
+  // Règle (2026-12-31) : dans une question, le sens de la phrase entière décide et les mots comptent un peu, deux fois moins que
+  // dans une recherche courte (un ou deux mots importants : un nom, un mot approché, un synonyme) ; ils départagent les passages de
+  // sens voisin. Pour une question, on compare aussi aux phrases prises deux à deux, et on retranche de chaque passage une part de
+  // ce qu'il a de commun avec tout le livre : ce qui est partout ne départage rien.
+  const proche = (V, i) => { let x = 0; for (let k = 0; k < d; k++) x += out.data[k] * V[i * d + k]; return x / 127; };
+  const courte = new Set(motsDe(q)).size <= COURTE, n = E.idx.passages.length;
+  const c = courte ? 0 : COMMUN, { commun, phrasesCommun } = E.idx;
+  const phrase = new Float64Array(n).fill(-1);         // la meilleure paire de phrases de chaque passage
+  E.idx.phrasesPassage.forEach((p, k) => { const x = proche(E.P, k) - c * phrasesCommun[k]; if (x > phrase[p]) phrase[p] = x; });
+  const sens = Array.from(phrase, (x, i) => proche(E.V, i) - c * commun[i] + (courte ? 0 : x)), mots = sens.map((_, i) => (courte ? POIDS_MOTS : POIDS_QUESTION) * (M.passage[i] + M.prop[i]));
+  const scores = sens.map((x, i) => [x + mots[i], i]);
+  // confiance : probabilité que le passage réponde, calée sur les 338 questions du jeu de test (tmp/jeu_sens2/confiance2.py) ;
+  // à recaler si la règle, les poids ou le modèle changent
+  const moyen = sens.reduce((a, b) => a + b, 0) / n, pic = Math.max(...sens) - moyen, parMots = Math.max(...mots);
+  const confiance = x => 1 / (1 + Math.exp(-(courte ? 21.056 * x - 26.039 * moyen - 14.763 * pic - 5.852 * parMots + 0.287 : 18.34 * x - 18.81 * moyen - 7.23 * pic - 0.383 * parMots - 4.092)));
   scores.sort((a, b) => b[0] - a[0]);
   let html = `<div class="count">Closest passages to « ${esc(q)} »</div>`;
   // deux résultats ne commencent jamais par le même texte
@@ -463,9 +482,12 @@ async function ask(){
     const x = E.idx.passages[i], u = x.t, cle = plat(u).slice(0, 80);
     if (vus.some(v => v.includes(cle))) continue;
     const ou = place(T, x.t, x.p, [0, x.t.length]), page = ou ? ou[0].page : x.p;   // tout le passage est surligné (Gérard, 2026-12-31)
+    const m = aMarquer(u, M.marques); if (ou) placerMots(ou, u, m);
     lieux.set(i, ou); pris.push(i); vus.push(plat(x.t));
-    const t = (u.length > 260 ? u.slice(0, 260).replace(/\s+\S*$/, '') + '…' : u);
-    html += `<a href="#page=${label(page)}" data-p="${page}" data-i="${i}"><span class="p">${folio(page)} · ${esc(x.s)}</span><span class="conf">confidence ${Math.round(100 * confiance(note))}%</span>${esc(t)}</a>`;
+    const court = u.length > 260 ? u.slice(0, 260).replace(/\s+\S*$/, '') : u; let t = '', k = 0;
+    for (const [a, b] of m) if (b <= court.length) { t += esc(court.slice(k, a)) + '<mark>' + esc(court.slice(a, b)) + '</mark>'; k = b; }
+    t += esc(court.slice(k)) + (court.length < u.length ? '…' : '');
+    html += `<a href="#page=${label(page)}" data-p="${page}" data-i="${i}"><span class="p">${folio(page)} · ${esc(x.s)}</span><span class="conf">confidence ${Math.round(100 * confiance(note))}%</span>${t}</a>`;
   }
   res.innerHTML = html;
 }
@@ -473,7 +495,7 @@ function setMode(m){
   semantic = m; mm.classList.toggle('on', m); mw.classList.toggle('on', !m);
   qin.placeholder = m ? 'Analog or semantic search' : 'Search exactly';
   lastQ = ''; res.innerHTML = ''; document.body.classList.remove('searching');
-  cible = null; document.querySelectorAll('.start').forEach(x => x.remove());
+  cible = null; document.querySelectorAll('.start, .mot').forEach(x => x.remove());
   eventBus.dispatch('find', { source: null, type: '', query: '', highlightAll: false });
   if (m) { loadEngine().catch(() => {}); if (qin.value.trim()) ask(); } else search();
   qin.focus();
@@ -494,7 +516,7 @@ res.addEventListener('click', e => {
 let cible = null;                                      // [{ page, de, texte }], donné par « place »
 const flat = t => [...t].map(norm1).join('').replace(/[^a-z0-9]/g, '');
 function surligner(l){
-  cible = l; document.querySelectorAll('.start').forEach(x => x.remove());
+  cible = l; document.querySelectorAll('.start, .mot').forEach(x => x.remove());
   for (const x of l) draw(x);
   montrer = true; centrer();
 }
@@ -509,7 +531,7 @@ function centrer(){
   const bas = suite && suite.top > haut ? suite.top + 60 : Math.max(...l.map(x => x.bottom));
   if (haut < v.top || bas > v.bottom) c.scrollTop += (cible.length > 1 && suite ? suite.top : haut + 100) - v.top - c.clientHeight / 2;
 }
-function draw({ page, de, texte }){
+function draw({ page, de, texte, mots = [] }){
   const div = viewer.getPageView(page - 1)?.div, layer = div?.querySelector('.textLayer');
   if (!layer) return;
   let n = ''; const map = [];                          // texte de la page sans espaces ni ponctuation -> (nœud, position)
@@ -518,10 +540,14 @@ function draw({ page, de, texte }){
     for (let k = 0; k < node.data.length; k++) for (const c of flat(node.data[k])) { n += c; map.push([node, k]); }
   const at = n.indexOf(texte, de);                     // le numéro de page peut précéder le texte
   if (at < 0) return;                                  // texte de la page pas encore entièrement affiché
-  div.querySelectorAll('.start').forEach(x => x.remove());
-  const r = document.createRange(), [fn, fk] = map[at + texte.length - 1];
+  div.querySelectorAll('.start, .mot').forEach(x => x.remove());
+  const [fn, fk] = map[at + texte.length - 1];
   let fin = fk + 1; while (fin < fn.data.length && /[.!?…,;:»”’)\]\s]/.test(fn.data[fin])) fin++;   // le point final
-  r.setStart(...map[at]); r.setEnd(fn, fin);
+  tracer(div, map[at], [fn, fin], 'start');
+  for (const [a, b] of mots) { const [n1, k1] = map[at + b - 1]; tracer(div, map[at + a], [n1, k1 + 1], 'mot'); }
+}
+function tracer(div, debut, fin, classe){
+  const r = document.createRange(); r.setStart(...debut); r.setEnd(...fin);
   const box = div.getBoundingClientRect();
   const lines = [];                                    // un seul rectangle par ligne
   for (const q of r.getClientRects()) {
@@ -531,7 +557,7 @@ function draw({ page, de, texte }){
     else lines.push({ t: q.top, h: q.height, l: q.left, r: q.right });
   }
   for (const l of lines) {
-    const m = document.createElement('div'); m.className = 'start';     // en pourcentage : suit le zoom
+    const m = document.createElement('div'); m.className = classe;     // en pourcentage : suit le zoom
     Object.assign(m.style, { left: (l.l - box.left - div.clientLeft) / div.clientWidth * 100 + '%',
                              top: (l.t - box.top - div.clientTop) / div.clientHeight * 100 + '%',
                              width: (l.r - l.l) / div.clientWidth * 100 + '%', height: l.h / div.clientHeight * 100 + '%' });
