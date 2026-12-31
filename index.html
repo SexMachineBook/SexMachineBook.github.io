@@ -62,6 +62,7 @@ body.searching #res{display:block} body.searching #toc{display:none} body.search
 #res a{display:block;padding:6px 22px;color:var(--ink);text-decoration:none;font-size:14px;line-height:1.3;border-bottom:1px solid #ece3cf}
 #res a:hover{background:#eadfc8} #res a.on{background:#e4d6b9;box-shadow:inset 3px 0 0 var(--red)}
 #res a .p{display:block;font-size:12.5px;color:#7d7462;font-variant:small-caps;letter-spacing:.5px}
+#res a .conf{display:block;font-size:12.5px;color:var(--red);margin-bottom:1px}
 #res a mark{background:#ecd58f;color:inherit;padding:0 1px}
 #res .more{padding:10px 22px;font-size:13px;color:#7d7462;font-style:italic}
 @media (max-width:820px){
@@ -81,8 +82,8 @@ body.searching #res{display:block} body.searching #toc{display:none} body.search
     <div class="by">Gérard Assayag (with Claude)</div>
     <div class="dl"><a href="sex-machine.pdf" download>PDF</a>·<a href="sex-machine.epub" download>EPUB</a>·<a href="#" id="about" title="About the book: back cover">About</a></div>
   </header>
-  <div id="mode">Search by<button id="mw" class="on" title="Exact words">words</button><button id="mm" title="Closest passages to a question, in English">meaning</button></div>
-  <div id="search"><input id="q" type="text" placeholder="Search the book…" autocomplete="off" spellcheck="false"><button id="qx" title="Clear">×</button></div>
+  <div id="mode">Search by<button id="mw" class="on" title="Search exactly">words</button><button id="mm" title="Analog or semantic search">meaning</button></div>
+  <div id="search"><input id="q" type="text" placeholder="Search exactly" autocomplete="off" spellcheck="false"><button id="qx" title="Clear">×</button></div>
   <div id="toc"></div>
   <div id="res"></div>
 </nav>
@@ -247,26 +248,20 @@ const folio = p => p - offset >= 1 ? 'p. ' + (p - offset) : 'front matter';
 const sectionOf = p => { let b = null; for (const s of meta.sections) if (s.pdf_page <= p) b = s; return b; };
 function norm1(c){ return c.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .replace(/[’‘]/g, "'").replace(/[“”«»]/g, '"').replace(/[—–]/g, '-').replace(/\u00a0/g, ' '); }
-let pages = null;
+// texte préparé à la fabrication du livre (texte.json, une chaîne par page) : les mots coupés en fin de ligne y sont recollés.
+// Le livre est cherché d'un seul tenant : un mot ou une expression à cheval sur deux pages est trouvé, à la page où il commence.
+let texte = null;
 async function loadText(){
-  if (pages) return pages;
-  pages = [];
-  for (let i = 1; i <= doc.numPages; i++) {
-    const tc = await (await doc.getPage(i)).getTextContent();
-    let raw = '';
-    for (const it of tc.items) {
-      let t = it.str;
-      if (it.hasEOL) { if (/[a-z]-$/i.test(t)) t = t.slice(0, -1); else t += ' '; }
-      raw += t;
-    }
-    raw = raw.replace(/\s+/g, ' ');
-    // texte normalisé (sans accents ni ligatures, minuscules) + correspondance vers le texte d'origine
-    let n = '', map = [];
-    for (let k = 0; k < raw.length; k++) { const c = norm1(raw[k]); n += c; for (let j = 0; j < c.length; j++) map.push(k); }
-    map.push(raw.length);
-    pages.push({ raw, n, map });
-  }
-  return pages;
+  if (texte) return texte;
+  const P = await fetch('texte.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('texte'); return r.json(); });
+  let raw = ''; const debuts = [];
+  for (const p of P) { debuts.push(raw.length); raw += p.endsWith('\u00ad') ? p.slice(0, -1) : p.endsWith('-') ? p : p + ' '; }
+  // texte normalisé (sans accents ni ligatures, minuscules) + correspondance vers le texte d'origine
+  const n = [], map = [];
+  for (let k = 0; k < raw.length; k++) { const c = norm1(raw[k]); n.push(c); for (let j = 0; j < c.length; j++) map.push(k); }
+  map.push(raw.length);
+  const page = k => { let a = 0, b = debuts.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (debuts[m] <= k) a = m; else b = m - 1; } return a + 1; };
+  return texte = { raw, n: n.join(''), map, page };
 }
 const esc = t => t.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 const res = document.getElementById('res'), qin = document.getElementById('q');
@@ -278,16 +273,16 @@ async function search(){
   if (q === lastQ) return; lastQ = q;
   document.body.classList.add('searching');
   res.innerHTML = '<div class="count">Searching…</div>';
-  const P = await loadText(); if (q !== qin.value.trim()) return;
+  let T; try { T = await loadText(); } catch { res.innerHTML = '<div class="count">The text could not be loaded. Check the connection and try again.</div>'; lastQ = ''; return; }
+  if (q !== qin.value.trim() || semantic) return;
   const nq = [...q].map(norm1).join('');
   const hits = [];
-  P.forEach((pg, i) => { let k = pg.n.indexOf(nq);
-    while (k >= 0) { hits.push([i + 1, pg.map[k], pg.map[k + nq.length]]); k = pg.n.indexOf(nq, k + nq.length); } });
+  for (let k = T.n.indexOf(nq); k >= 0; k = T.n.indexOf(nq, k + nq.length)) hits.push([T.page(T.map[k]), T.map[k], T.map[k + nq.length]]);
   const npages = new Set(hits.map(h => h[0])).size;
   let html = `<div class="count">${hits.length ? `<b>${hits.length}</b> occurrence${hits.length > 1 ? 's' : ''} on ${npages} page${npages > 1 ? 's' : ''}` : 'No occurrence'} of « ${esc(q)} »</div>`;
   const MAX = 1000;
   hits.slice(0, MAX).forEach(([p, a, b], idx) => {
-    const raw = P[p - 1].raw, s0 = Math.max(0, a - 60), s1 = Math.min(raw.length, b + 60);
+    const raw = T.raw, s0 = Math.max(0, a - 60), s1 = Math.min(raw.length, b + 60);
     const sec = sectionOf(p);
     const where = sec ? (sec.part.startsWith('Part') ? `${sec.part}, ${sec.section}` : sec.section) : '';
     html += `<a href="#page=${label(p)}&search=${encodeURIComponent(q)}&phrase=true" data-p="${p}"><span class="p">${folio(p)}${where ? ' · ' + esc(where) : ''}</span>` +
@@ -399,23 +394,29 @@ async function ask(){
   if (!semantic || q !== qin.value.trim()) return;
   const scores = E.idx.passages.map((_, i) => { let x = 0; for (let k = 0; k < d; k++) x += out.data[k] * E.V[i * d + k];
     return [x / 127 + POIDS_LETTRES * L[i] + POIDS_MOTS * M.passage[i] + POIDS_PROPOSITIONS * M.prop[i], i]; });
+  // confiance : probabilité que le passage réponde, calée sur les 288 questions du jeu de test (tmp/jeu_sens/confiance.py) ;
+  // à recaler si les poids, le seuil ou le modèle changent
+  const sens = scores.map(([x, i]) => x - POIDS_LETTRES * L[i] - POIDS_MOTS * M.passage[i] - POIDS_PROPOSITIONS * M.prop[i]);
+  const moyen = sens.reduce((a, b) => a + b, 0) / sens.length, pic = Math.max(...sens) - moyen;
+  const parMots = Math.max(...scores.map(([, i]) => POIDS_MOTS * M.passage[i] + POIDS_PROPOSITIONS * M.prop[i]));
+  const confiance = x => 1 / (1 + Math.exp(-(10.807 * x - 18.051 * moyen - 6.849 * pic - 3.258 * parMots + 0.522)));
   scores.sort((a, b) => b[0] - a[0]);
   let html = `<div class="count">Closest passages to « ${esc(q)} »</div>`;
   // deux résultats ne commencent jamais par le même texte
   const pris = [], vus = [];
-  for (const [, i] of scores) {
+  for (const [note, i] of scores) {
     if (pris.length === 10) break;
     const x = E.idx.passages[i], d0 = debut(M.cles, x.t), u = x.t.slice(d0), cle = plat(u).slice(0, 80);
     if (vus.some(v => v.includes(cle))) continue;
     pris.push(i); vus.push(plat(x.t));
     const t = (d0 ? '…' : '') + (u.length > 260 ? u.slice(0, 260).replace(/\s+\S*$/, '') + '…' : u);
-    html += `<a href="#page=${label(x.p)}" data-p="${x.p}" data-i="${i}" data-d="${d0}"><span class="p">${folio(x.p)} · ${esc(x.s)}</span>${esc(t)}</a>`;
+    html += `<a href="#page=${label(x.p)}" data-p="${x.p}" data-i="${i}" data-d="${d0}"><span class="p">${folio(x.p)} · ${esc(x.s)}</span><span class="conf">confidence ${Math.round(100 * confiance(note))}%</span>${esc(t)}</a>`;
   }
   res.innerHTML = html;
 }
 function setMode(m){
   semantic = m; mm.classList.toggle('on', m); mw.classList.toggle('on', !m);
-  qin.placeholder = m ? 'Ask a question, then press Enter' : 'Search the book…';
+  qin.placeholder = m ? 'Analog or semantic search' : 'Search exactly';
   lastQ = ''; res.innerHTML = ''; document.body.classList.remove('searching');
   cible = null; document.querySelectorAll('.start').forEach(x => x.remove());
   eventBus.dispatch('find', { source: null, type: '', query: '', highlightAll: false });
