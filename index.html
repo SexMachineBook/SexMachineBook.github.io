@@ -246,7 +246,7 @@ addEventListener('keydown', e => {
 const offset = (() => { const s = meta.sections.find(x => x.folio); return s ? s.pdf_page - s.folio : 0; })();
 const folio = p => p - offset >= 1 ? 'p. ' + (p - offset) : 'front matter';
 const sectionOf = p => { let b = null; for (const s of meta.sections) if (s.pdf_page <= p) b = s; return b; };
-function norm1(c){ return c.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+function norm1(c){ return c.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae')
   .replace(/[’‘]/g, "'").replace(/[“”«»]/g, '"').replace(/[—–]/g, '-').replace(/\u00a0/g, ' '); }
 // texte préparé à la fabrication du livre (texte.json, une chaîne par page) : les mots coupés en fin de ligne y sont recollés.
 // Le livre est cherché d'un seul tenant : un mot ou une expression à cheval sur deux pages est trouvé, à la page où il commence.
@@ -265,7 +265,7 @@ async function loadText(){
 }
 const esc = t => t.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 const res = document.getElementById('res'), qin = document.getElementById('q');
-let timer = null, lastQ = '';
+let timer = null, lastQ = '', trouves = [];             // trouves : occurrences affichées [page, début, fin]
 async function search(){
   if (semantic) return;
   const q = qin.value.trim();
@@ -281,11 +281,12 @@ async function search(){
   const npages = new Set(hits.map(h => h[0])).size;
   let html = `<div class="count">${hits.length ? `<b>${hits.length}</b> occurrence${hits.length > 1 ? 's' : ''} on ${npages} page${npages > 1 ? 's' : ''}` : 'No occurrence'} of « ${esc(q)} »</div>`;
   const MAX = 1000;
-  hits.slice(0, MAX).forEach(([p, a, b], idx) => {
+  trouves = hits.slice(0, MAX);
+  trouves.forEach(([p, a, b], idx) => {
     const raw = T.raw, s0 = Math.max(0, a - 60), s1 = Math.min(raw.length, b + 60);
     const sec = sectionOf(p);
     const where = sec ? (sec.part.startsWith('Part') ? `${sec.part}, ${sec.section}` : sec.section) : '';
-    html += `<a href="#page=${label(p)}&search=${encodeURIComponent(q)}&phrase=true" data-p="${p}"><span class="p">${folio(p)}${where ? ' · ' + esc(where) : ''}</span>` +
+    html += `<a href="#page=${label(p)}&search=${encodeURIComponent(q)}&phrase=true" data-p="${p}" data-h="${idx}"><span class="p">${folio(p)}${where ? ' · ' + esc(where) : ''}</span>` +
       `${s0 > 0 ? '…' : ''}${esc(raw.slice(s0, a))}<mark>${esc(raw.slice(a, b))}</mark>${esc(raw.slice(b, s1))}${s1 < raw.length ? '…' : ''}</a>`;
   });
   if (hits.length > MAX) html += `<div class="more">First ${MAX} shown.</div>`;
@@ -293,6 +294,16 @@ async function search(){
   eventBus.dispatch('find', { source: null, type: '', query: q, caseSensitive: false, entireWord: false,
                               highlightAll: true, findPrevious: false, matchDiacritics: false });
 }
+// recherche exacte : Cmd-G (Ctrl-G) va à l'occurrence suivante, avec Maj à la précédente ; on repart du début après la dernière
+addEventListener('keydown', e => {
+  if (semantic || !(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== 'g') return;
+  const L = [...res.querySelectorAll('a[data-h]')]; if (!L.length || !document.body.classList.contains('searching')) return;
+  e.preventDefault();
+  const k = L.findIndex(a => a.classList.contains('on')), pas = e.shiftKey ? -1 : 1;
+  let n = (k + pas + L.length) % L.length;
+  if (k < 0) { n = L.findIndex(a => +a.dataset.p >= viewer.currentPageNumber); if (n < 0) n = 0; if (e.shiftKey) n = (n - 1 + L.length) % L.length; }
+  L[n].click(); L[n].scrollIntoView({ block: 'nearest' });
+});
 qin.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, 250); });
 qin.addEventListener('keydown', e => { if (e.key === 'Escape') { qin.value = ''; search(); } });
 document.getElementById('qx').onclick = () => { qin.value = ''; if (semantic) { res.innerHTML = ''; document.body.classList.remove('searching'); } search(); qin.focus();
@@ -306,7 +317,7 @@ function loadEngine(){
     // bibliothèque, moteur et modèle sont hébergés avec le site : aucun serveur extérieur pour la recherche
     const [{ pipeline, env }, idx] = await Promise.all([
       import('./vendor/transformers.min.js'),
-      fetch('semantic.json?2', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('index'); return r.json(); })]);
+      fetch('semantic.json?3', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('index'); return r.json(); })]);
     env.allowRemoteModels = false; env.allowLocalModels = true;
     env.localModelPath = new URL('models/', location.href).pathname;
     env.backends.onnx.wasm.wasmPaths = new URL('vendor/', location.href).href;
@@ -316,46 +327,45 @@ function loadEngine(){
   })().catch(err => { engine = null; throw err; });
 }
 function say(t){ document.body.classList.add('searching'); res.innerHTML = `<div class="count">${t}</div>`; }
-// Classement (choisi le 2026-12-30 sur un jeu de 240 questions : tmp/jeu_test/), sans règle propre à des mots. Trois notes :
-// le sens du passage entier ; le sens de chaque mot de la question comparé à chaque mot du livre (movie, film) ;
-// les morceaux de 3 à 5 lettres (mots composés, terminaisons, fautes de frappe).
+// Classement (réglé le 2026-12-31 sur 338 questions : tmp/jeu_sens2/), sans règle propre à des mots. Deux notes :
+// le sens du passage entier ; la proximité de chaque mot de la question avec chaque mot du livre, dans le passage et dans sa
+// meilleure phrase. Deux mots sont proches par le sens (movie, film) ou par la forme (De Jaeger, De Jaegher : groupes de 3 lettres).
 const VIDES = new Set('the a an of and or to in on is are be it its what how why who does do can could with for by as that this which their there about from at not between into'.split(' '));
-const plat = t => [...t.replace(/([a-z])[-\u2010](?=[a-z])/gi, '$1')].map(norm1).join('').replace(/[^a-z0-9]+/g, ' ').trim();
+const plat = t => [...t.replace(/(\p{L})[-\u2010](?=\p{L})/gu, '$1')].map(norm1).join('').replace(/[^a-z0-9]+/g, ' ').trim();
 const motsDe = t => plat(t).split(' ').filter(w => w.length > 2 && !VIDES.has(w));
-const lettres = t => motsDe(t).flatMap(w => { const x = `_${w}_`, o = []; for (const k of [3, 4, 5]) for (let i = 0; i + k <= x.length; i++) o.push(x.slice(i, i + k)); return o; });
+const trois = w => compter([...`_${w}_`].map((_, i, x) => x.slice(i, i + 3).join('')).filter(x => x.length === 3));
 const PHRASES = /(?<=[.!?…](?:\s?[»”])?)\s+(?=[A-ZÀ-Ý«“])/;
 const PROPOSITIONS = /(?<=[.!?…;])\s+|(?<=[.!?…][»”])\s+|(?<=[.!?…] [»”])\s+/;
-const SEUIL = 0.75, POIDS_LETTRES = 0.1, POIDS_MOTS = 0.4, POIDS_PROPOSITIONS = 0.4;
+const SEUIL = 0.75, SEUIL_FORME = 0.5, POIDS_MOTS = 0.2, POIDS_PROPOSITIONS = 0.2;
 const rarete = (n, df) => Math.log(1 + (n - df + 0.5) / (df + 0.5));
 function compter(liste){ const m = new Map(); for (const x of liste) m.set(x, (m.get(x) ?? 0) + 1); return m; }
 let table = null;
+const lieux = new Map();                               // résultat affiché -> place de sa phrase dans le livre
 function indexer(passages){                            // une fois, au premier appel
   const inv = () => new Map(), ajoute = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
   const longueur = x => { const m = x.reduce((a, b) => a + b, 0) / x.length; return x.map(l => 0.25 + 0.75 * l / m); };
-  const mots = inv(), props = inv(), gram = inv(), lm = [], lg = [], own = [];
+  const mots = inv(), props = inv(), lm = [], own = [];
   passages.forEach((p, i) => {
-    const w = motsDe(p.t), g = lettres(p.t); lm.push(w.length); lg.push(g.length);
+    const w = motsDe(p.t); lm.push(w.length);
     for (const [k, n] of compter(w)) ajoute(mots, k, [i, n]);
-    for (const [k, n] of compter(g)) ajoute(gram, k, [i, n]);
     for (const ph of p.t.split(PROPOSITIONS)) if (ph.trim().split(/\s+/).length >= 4) {
       for (const k of new Set(motsDe(ph))) ajoute(props, k, own.length);
       own.push(i);
     }
   });
-  return { n: passages.length, mots, props, gram, lm: longueur(lm), lg: longueur(lg), own };
-}
-function noteLettres(q, I){
-  const o = new Float64Array(I.n);
-  for (const g of new Set(lettres(q))) { const l = I.gram.get(g); if (!l) continue;
-    const r = rarete(I.n, l.length); for (const [i, f] of l) o[i] += r * f * 2.2 / (f + 1.2 * I.lg[i]); }
-  const m = Math.max(...o); return m > 0 ? o.map(x => x / m) : o;
+  return { n: passages.length, mots, props, lm: longueur(lm), own };
 }
 const proches = new Map();
-async function motsProches(w, E){                      // mots du livre proches par le sens, avec leur force de 0 à 1
+let formes = null;                                     // mots du livre et leurs groupes de 3 lettres
+async function motsProches(w, E){                      // mots du livre proches par le sens ou par la forme, avec leur force de 0 à 1
   if (proches.has(w)) return proches.get(w);
-  const v = (await E.embed(w, { pooling: E.idx.pooling, normalize: true })).data, d = E.idx.dim, m = new Map();
-  E.idx.mots.forEach((x, i) => { let s = 0; for (let k = 0; k < d; k++) s += v[k] * E.M[i * d + k];
-    const g = x === w ? 1 : Math.min(1, (s / 127 - SEUIL) / (1 - SEUIL)); if (g > 0) m.set(x, g); });
+  formes ??= E.idx.mots.map(x => [trois(x), x.length]);
+  const v = (await E.embed(w, { pooling: E.idx.pooling, normalize: true })).data, d = E.idx.dim, m = new Map(), T = trois(w);
+  E.idx.mots.forEach((x, i) => {
+    let s = 0, c = 0; for (let k = 0; k < d; k++) s += v[k] * E.M[i * d + k];
+    const [F, n] = formes[i]; for (const [k, a] of T) c += Math.min(a, F.get(k) ?? 0);
+    const sens = (s / 127 - SEUIL) / (1 - SEUIL), forme = (2 * c / (w.length + n) - SEUIL_FORME) / (1 - SEUIL_FORME);
+    const g = x === w ? 1 : Math.min(1, Math.max(sens, forme)); if (g > 0) m.set(x, g); });
   proches.set(w, m); return m;
 }
 async function noteMots(q, I, E){
@@ -374,43 +384,97 @@ async function noteMots(q, I, E){
   const meilleure = new Float64Array(I.n); prop.forEach((x, s) => { if (x > meilleure[I.own[s]]) meilleure[I.own[s]] = x; });
   return { passage: passage.map(x => total ? x / total : 0), prop: meilleure.map(x => total ? x / total : 0), cles };
 }
-// début de la phrase du passage qui répond le mieux aux mots de la question (0 si aucune)
-function debut(cles, t){
-  let best = 0, note = 0, pos = 0;
-  for (const ph of t.split(PHRASES)) {
-    const w = motsDe(ph), n = cles.reduce((s, [v, r]) => s + r * w.reduce((m, x) => Math.max(m, v.get(x) ?? 0), 0), 0);
-    const at = t.indexOf(ph, pos); pos = at + ph.length;
-    if (n > note) { note = n; best = at; }
+// phrases complètes d'un passage : [début, fin]. On ne coupe ni après une initiale ou une abréviation (Donald W. Winnicott,
+// chap. IV), ni à l'intérieur d'une citation ou d'une parenthèse encore ouverte.
+const ABREGE = /(?:^|[\s(«“.])(?:[A-Z]|chap|vol|ed|eds|trans|no|pp?|props?|cf|al|Dr|Mr|Mrs|St|vs|fig|art|ca|def|schol)\.$/;
+const PRONOM = /\b(?:the|an|my|in|of|word|§) ?I\.$/;  // « …inside the I. » finit bien une phrase
+const ouvert = s => { let q = 0, p = 0; for (const c of s) { if (c === '«') q++; else if (c === '»') q = Math.max(0, q - 1); else if (c === '(') p++; else if (c === ')') p = Math.max(0, p - 1); } return q + p > 0; };
+function phrases(t){
+  const bouts = []; let pos = 0;
+  for (const x of t.split(PHRASES)) { const a = t.indexOf(x, pos); pos = a + x.length; bouts.push([a, pos]); }
+  const out = [];
+  for (let k = 0; k < bouts.length; k++) {
+    const a = bouts[k][0]; let f = k;
+    for (;;) {
+      const s = t.slice(a, bouts[f][1]);
+      if (f + 1 < bouts.length && ABREGE.test(s) && !PRONOM.test(s)) { f++; continue; }
+      if (ouvert(s)) { let g = f + 1; while (g < bouts.length && ouvert(t.slice(a, bouts[g][1]))) g++; if (g < bouts.length) { f = g; continue; } }
+      break;
+    }
+    out.push([a, bouts[f][1]]); k = f;
+  }
+  return out;
+}
+// la phrase du passage qui répond le mieux aux mots de la question (la première si aucune)
+function meilleurePhrase(cles, t){
+  const l = phrases(t); let best = l[0], note = 0;
+  for (const x of l) {
+    const w = motsDe(t.slice(...x)), n = cles.reduce((s, [v, r]) => s + r * w.reduce((m, y) => Math.max(m, v.get(y) ?? 0), 0), 0);
+    if (n > note) { note = n; best = x; }
   }
   return best;
+}
+// place d'une phrase dans le livre : [{ page, de, texte }], position et texte sur chaque page, sans espaces ni ponctuation
+let reperes = null;
+function reperer(T){
+  if (reperes) return reperes;
+  const m = [], debut = [0]; let f = '';
+  for (let k = 0; k < T.raw.length; k++) for (const c of flat(T.raw[k])) { f += c; m.push(k); }
+  m.forEach((k, n) => { const p = T.page(k); while (debut.length < p) debut.push(n); });
+  return reperes = { f, debut, brut: m };
+}
+function morceaux(at, fin, page){                       // de la position at à la position fin : ce qui tombe sur chaque page
+  const { f, debut } = reperes, out = [];
+  for (let p = page; p <= debut.length; p++) {
+    const d = debut[p - 1], e = debut[p] ?? f.length, x = Math.max(at, d), y = Math.min(fin, e);
+    if (x < y) out.push({ page: p, de: x - d, texte: f.slice(x, y) }); if (e >= fin) break;
+  }
+  return out;
+}
+function placeOccurrence(T, [page, a, b]){              // occurrence exacte, donnée par ses positions dans le texte du livre
+  const { brut } = reperer(T), apres = k => { let g = 0, d = brut.length; while (g < d) { const m = (g + d) >> 1; if (brut[m] < k) g = m + 1; else d = m; } return g; };
+  return morceaux(apres(a), apres(b), page);
+}
+function place(T, passage, page, [a, b]){
+  reperer(T);
+  const { f, debut } = reperes, avant = flat(passage.slice(0, a)).length, phrase = flat(passage.slice(a, b));
+  let at = f.indexOf(flat(passage), debut[page - 1]); at = at >= 0 ? at + avant : f.indexOf(phrase, debut[page - 1]);
+  let fin = at + phrase.length;
+  if (at < 0) {                                        // appel de note dans la phrase : le début et la fin suffisent
+    at = f.indexOf(phrase.slice(0, 30), debut[page - 1]); const z = f.indexOf(phrase.slice(-30), at);
+    if (at < 0 || z < 0 || z - at > phrase.length + 5) return null;
+    fin = z + Math.min(30, phrase.length);
+  }
+  return morceaux(at, fin, page);
 }
 async function ask(){
   const q = qin.value.trim(); if (q.length < 3) return;
   say(engine ? 'Searching…' : 'Loading the language model (first time only)…');
-  let E; try { E = await loadEngine(); } catch { say('Search by meaning could not be loaded. Check the connection and try again.'); return; }
+  let E, T; try { [E, T] = await Promise.all([loadEngine(), loadText()]); } catch { say('Search by meaning could not be loaded. Check the connection and try again.'); return; }
   const out = await E.embed((E.idx.prefix ?? '') + q, { pooling: E.idx.pooling ?? 'mean', normalize: true });
   table ??= indexer(E.idx.passages);
-  const M = await noteMots(q, table, E), L = noteLettres(q, table), d = E.idx.dim;
+  const M = await noteMots(q, table, E), d = E.idx.dim;
   if (!semantic || q !== qin.value.trim()) return;
   const scores = E.idx.passages.map((_, i) => { let x = 0; for (let k = 0; k < d; k++) x += out.data[k] * E.V[i * d + k];
-    return [x / 127 + POIDS_LETTRES * L[i] + POIDS_MOTS * M.passage[i] + POIDS_PROPOSITIONS * M.prop[i], i]; });
-  // confiance : probabilité que le passage réponde, calée sur les 288 questions du jeu de test (tmp/jeu_sens/confiance.py) ;
+    return [x / 127 + POIDS_MOTS * M.passage[i] + POIDS_PROPOSITIONS * M.prop[i], i]; });
+  // confiance : probabilité que le passage réponde, calée sur les 338 questions du jeu de test (tmp/jeu_sens2/final.py) ;
   // à recaler si les poids, le seuil ou le modèle changent
-  const sens = scores.map(([x, i]) => x - POIDS_LETTRES * L[i] - POIDS_MOTS * M.passage[i] - POIDS_PROPOSITIONS * M.prop[i]);
+  const sens = scores.map(([x, i]) => x - POIDS_MOTS * M.passage[i] - POIDS_PROPOSITIONS * M.prop[i]);
   const moyen = sens.reduce((a, b) => a + b, 0) / sens.length, pic = Math.max(...sens) - moyen;
   const parMots = Math.max(...scores.map(([, i]) => POIDS_MOTS * M.passage[i] + POIDS_PROPOSITIONS * M.prop[i]));
-  const confiance = x => 1 / (1 + Math.exp(-(10.807 * x - 18.051 * moyen - 6.849 * pic - 3.258 * parMots + 0.522)));
+  const confiance = x => 1 / (1 + Math.exp(-(22.016 * x - 28.615 * moyen - 14.012 * pic - 5.078 * parMots + 0.378)));
   scores.sort((a, b) => b[0] - a[0]);
   let html = `<div class="count">Closest passages to « ${esc(q)} »</div>`;
   // deux résultats ne commencent jamais par le même texte
-  const pris = [], vus = [];
+  const pris = [], vus = []; lieux.clear();
   for (const [note, i] of scores) {
     if (pris.length === 10) break;
-    const x = E.idx.passages[i], d0 = debut(M.cles, x.t), u = x.t.slice(d0), cle = plat(u).slice(0, 80);
+    const x = E.idx.passages[i], ph = meilleurePhrase(M.cles, x.t), d0 = ph[0], u = x.t.slice(d0), cle = plat(u).slice(0, 80);
     if (vus.some(v => v.includes(cle))) continue;
-    pris.push(i); vus.push(plat(x.t));
+    const ou = place(T, x.t, x.p, ph), page = ou ? ou[0].page : x.p;   // la page où commence la phrase
+    lieux.set(i, ou); pris.push(i); vus.push(plat(x.t));
     const t = (d0 ? '…' : '') + (u.length > 260 ? u.slice(0, 260).replace(/\s+\S*$/, '') + '…' : u);
-    html += `<a href="#page=${label(x.p)}" data-p="${x.p}" data-i="${i}" data-d="${d0}"><span class="p">${folio(x.p)} · ${esc(x.s)}</span><span class="conf">confidence ${Math.round(100 * confiance(note))}%</span>${esc(t)}</a>`;
+    html += `<a href="#page=${label(page)}" data-p="${page}" data-i="${i}"><span class="p">${folio(page)} · ${esc(x.s)}</span><span class="conf">confidence ${Math.round(100 * confiance(note))}%</span>${esc(t)}</a>`;
   }
   res.innerHTML = html;
 }
@@ -430,40 +494,43 @@ res.addEventListener('click', e => {
   const a = e.target.closest('a[data-p]'); if (!a || newTab(e)) return; e.preventDefault();
   res.querySelectorAll('a.on').forEach(x => x.classList.remove('on')); a.classList.add('on');
   linkService.goToPage(+a.dataset.p); document.body.classList.remove('open');
-  if (a.dataset.i !== undefined) engine.then(E => showStart(+a.dataset.p, E.idx.passages[+a.dataset.i].t.slice(+a.dataset.d).split(PHRASES)[0]));
+  if (a.dataset.i !== undefined && lieux.get(+a.dataset.i)) surligner(lieux.get(+a.dataset.i));
+  if (a.dataset.h !== undefined) loadText().then(T => { const l = placeOccurrence(T, trouves[+a.dataset.h]); if (l.length) surligner(l); });
 });
-// surligne sur la page la phrase trouvée, du premier mot au point final ; reste jusqu'au clic suivant.
-// Le dessin suit l'affichage du texte par le lecteur (textlayerrendered) : il est refait si la page est redessinée
-// (saut lointain, zoom, double page), quel que soit le temps que prend l'affichage.
-let cible = null;                                      // { page, key, fin, suite }
+// surligne la phrase trouvée en entier, du premier mot au point final, y compris quand elle continue à la page suivante ;
+// reste jusqu'au clic suivant. Le dessin suit l'affichage du texte par le lecteur (textlayerrendered) : il est refait si la
+// page est redessinée (saut lointain, zoom, double page), quel que soit le temps que prend l'affichage.
+let cible = null;                                      // [{ page, de, texte }], donné par « place »
 const flat = t => [...t].map(norm1).join('').replace(/[^a-z0-9]/g, '');
-function showStart(page, text){
-  const f = flat(text);
-  cible = { page, key: f.slice(0, 90), fin: f.slice(-30), longueur: f.length, suite: false };
-  document.querySelectorAll('.start').forEach(x => x.remove());
-  draw(false);
+function surligner(l){
+  cible = l; document.querySelectorAll('.start').forEach(x => x.remove());
+  for (const x of l) draw(x);
+  montrer = true; centrer();
 }
-function draw(complet){                                // complet : le texte de la page est entièrement affiché
-  if (!cible) return;
-  const { page, key } = cible;
+let montrer = false;                                   // à faire une fois : amener à l'écran ce qui est surligné
+function centrer(){
+  if (!montrer || !cible) return;
+  const c = viewer.container, v = c.getBoundingClientRect(), boite = x => viewer.getPageView(x.page - 1)?.div?.querySelector('.start')?.getBoundingClientRect();
+  if (!boite(cible[0])) return;
+  montrer = false;
+  const l = [...document.querySelectorAll('.start')].map(x => x.getBoundingClientRect()), haut = boite(cible[0]).top;
+  const suite = cible.length > 1 && viewer.getPageView(cible[1].page - 1)?.div?.getBoundingClientRect();
+  const bas = suite && suite.top > haut ? suite.top + 60 : Math.max(...l.map(x => x.bottom));
+  if (haut < v.top || bas > v.bottom) c.scrollTop += (cible.length > 1 && suite ? suite.top : haut + 100) - v.top - c.clientHeight / 2;
+}
+function draw({ page, de, texte }){
   const div = viewer.getPageView(page - 1)?.div, layer = div?.querySelector('.textLayer');
   if (!layer) return;
   let n = ''; const map = [];                          // texte de la page sans espaces ni ponctuation -> (nœud, position)
   const w = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
   for (let node; (node = w.nextNode());)
     for (let k = 0; k < node.data.length; k++) for (const c of flat(node.data[k])) { n += c; map.push([node, k]); }
-  let at = -1, len = 0;
-  for (const size of [90, 40, 20]) { const part = key.slice(0, size); at = n.indexOf(part); len = part.length; if (at >= 0) break; }
-  if (at < 0) {                                        // phrase commençant à la page suivante
-    if (complet && n && !cible.suite && page < doc.numPages) { cible.page = page + 1; cible.suite = true; linkService.goToPage(page + 1); draw(false); }
-    return;
-  }
+  const at = n.indexOf(texte, de);                     // le numéro de page peut précéder le texte
+  if (at < 0) return;                                  // texte de la page pas encore entièrement affiché
   div.querySelectorAll('.start').forEach(x => x.remove());
-  let z = n.indexOf(cible.fin, at);                    // fin de la phrase ; sinon (page suivante) le bas de la page
-  if (z >= 0 && z - at < cible.longueur * 1.4) len = z + cible.fin.length - at;
-  else len = Math.min(n.replace(/\d{1,3}$/, '').length - at, cible.longueur);
-  const r = document.createRange();
-  r.setStart(...map[at]); r.setEnd(map[at + len - 1][0], map[at + len - 1][1] + 1);
+  const r = document.createRange(), [fn, fk] = map[at + texte.length - 1];
+  let fin = fk + 1; while (fin < fn.data.length && /[.!?…,;:»”’)\]\s]/.test(fn.data[fin])) fin++;   // le point final
+  r.setStart(...map[at]); r.setEnd(fn, fin);
   const box = div.getBoundingClientRect();
   const lines = [];                                    // un seul rectangle par ligne
   for (const q of r.getClientRects()) {
@@ -480,7 +547,7 @@ function draw(complet){                                // complet : le texte de 
     div.appendChild(m);
   }
 }
-eventBus.on('textlayerrendered', e => { if (cible && e.pageNumber === cible.page) draw(true); });
+eventBus.on('textlayerrendered', e => { const x = cible?.find(x => x.page === e.pageNumber); if (x) { draw(x); centrer(); } });
 // un autre déplacement (table, recherche par mots, retour au mode « words ») efface la cible
 document.getElementById('toc').addEventListener('click', () => { cible = null; });
 
