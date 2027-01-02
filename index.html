@@ -105,7 +105,7 @@ const pdfjsViewer = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.3
 
 const container = document.getElementById('viewerContainer');
 const eventBus = new pdfjsViewer.EventBus();
-const linkService = new pdfjsViewer.PDFLinkService({ eventBus });
+const linkService = new pdfjsViewer.PDFLinkService({ eventBus, externalLinkTarget: 2, externalLinkRel: 'noopener' });
 const findController = new pdfjsViewer.PDFFindController({ eventBus, linkService });
 const viewer = new pdfjsViewer.PDFViewer({ container, eventBus, linkService, findController, textLayerMode: 1,
                                            annotationMode: pdfjsLib.AnnotationMode.ENABLE });
@@ -164,8 +164,8 @@ container.addEventListener('click', e => {
   if (newTab(e) && e.target.closest('.annotationLayer a[href^="#"]')) e.stopPropagation();   // le navigateur ouvre l'onglet
 }, true);
 
-const meta = await (await fetch('sections.json?7bde2609')).json();
-const doc = await pdfjsLib.getDocument('sex-machine.pdf?7b50769b').promise;
+const meta = await (await fetch('sections.json?eff4e6f4')).json();
+const doc = await pdfjsLib.getDocument('sex-machine.pdf?e8572268').promise;
 // numéros imprimés : le PDF porte ses étiquettes de page (i–vi pour le début, puis 1, 2…) ;
 // l'adresse #page=… et le champ « page » parlent en numéros imprimés, pdf.js en rangs de page
 const labels = await doc.getPageLabels();
