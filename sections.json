@@ -1,6 +1,6 @@
 {
- "version": "25",
- "date": "2027-01-01",
+ "version": "26",
+ "date": "2027-01-02",
  "contents_page": 7,
  "sections": [
   {
@@ -156,6 +156,69 @@
    "section": "Thesaurus II: Theses",
    "folio": 197,
    "pdf_page": 205
+  },
+  {
+   "part": "Back matter",
+   "part_title": "",
+   "section": "About the book",
+   "folio": 204,
+   "pdf_page": 212
+  },
+  {
+   "part": "The Making of Sex Machine",
+   "part_title": "",
+   "section": "The Making of Sex Machine",
+   "folio": 205,
+   "pdf_page": 213
+  },
+  {
+   "part": "The Making of Sex Machine",
+   "part_title": "",
+   "section": "I. From a Lecture to a Book",
+   "folio": 205,
+   "pdf_page": 213
+  },
+  {
+   "part": "The Making of Sex Machine",
+   "part_title": "",
+   "section": "II. Finding the Argument",
+   "folio": 206,
+   "pdf_page": 214
+  },
+  {
+   "part": "The Making of Sex Machine",
+   "part_title": "",
+   "section": "III. A Semantic Map of Texts and Ideas",
+   "folio": 208,
+   "pdf_page": 216
+  },
+  {
+   "part": "The Making of Sex Machine",
+   "part_title": "",
+   "section": "IV. The Cycle",
+   "folio": 210,
+   "pdf_page": 218
+  },
+  {
+   "part": "The Making of Sex Machine",
+   "part_title": "",
+   "section": "V. Whose Ideas",
+   "folio": 211,
+   "pdf_page": 219
+  },
+  {
+   "part": "The Making of Sex Machine",
+   "part_title": "",
+   "section": "VI. What Can Be Counted",
+   "folio": 213,
+   "pdf_page": 221
+  },
+  {
+   "part": "The Making of Sex Machine",
+   "part_title": "",
+   "section": "VII. Technical Notes",
+   "folio": 213,
+   "pdf_page": 221
   }
  ]
 }

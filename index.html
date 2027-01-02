@@ -81,7 +81,7 @@ body.searching #res{display:block} body.searching #toc{display:none} body.search
     <h1>Sex Machine</h1>
     <div class="sub">Interaction Fields and Position of the Subject</div>
     <div class="by">Gérard Assayag (with Claude)</div>
-    <div class="dl"><a href="sex-machine.pdf" download>PDF</a>·<a href="sex-machine.epub" download>EPUB</a>·<a href="#" id="about" title="About the book: back cover">About</a></div>
+    <div class="dl"><a href="sex-machine.pdf" download>PDF</a>·<a href="sex-machine.epub" download>EPUB</a>·<a href="#" id="about" title="About the book: back cover">About</a>·<a href="#" id="making" title="The Making of Sex Machine">The Making of</a></div>
   </header>
   <div id="mode">Search by<button id="mw" class="on" title="Search exactly">words</button><button id="mm" title="Analog or semantic search">meaning</button></div>
   <div id="search"><input id="q" type="text" placeholder="Search exactly" autocomplete="off" spellcheck="false"><button id="qx" title="Clear">×</button></div>
@@ -164,8 +164,8 @@ container.addEventListener('click', e => {
   if (newTab(e) && e.target.closest('.annotationLayer a[href^="#"]')) e.stopPropagation();   // le navigateur ouvre l'onglet
 }, true);
 
-const meta = await (await fetch('sections.json?413a5123')).json();
-const doc = await pdfjsLib.getDocument('sex-machine.pdf?a80640a3').promise;
+const meta = await (await fetch('sections.json?7bde2609')).json();
+const doc = await pdfjsLib.getDocument('sex-machine.pdf?7b50769b').promise;
 // numéros imprimés : le PDF porte ses étiquettes de page (i–vi pour le début, puis 1, 2…) ;
 // l'adresse #page=… et le champ « page » parlent en numéros imprimés, pdf.js en rangs de page
 const labels = await doc.getPageLabels();
@@ -210,6 +210,8 @@ for (const s of meta.sections) {
   if (s.part.startsWith('Part')) {
     if (s.part !== cur) { cur = s.part; add('part', `${s.part} — ${s.part_title}`, s.folio, s.pdf_page); }
     if (s.section !== 'Part title and epigraph') add('sec', s.section, s.folio, s.pdf_page);
+  } else if (s.part.startsWith('The Making of')) {
+    add(s.section === s.part ? 'part' : 'sec', s.section, s.folio, s.pdf_page);
   } else if (s.part === 'Introduction') {
     add('part', 'Introduction', s.folio, s.pdf_page);
   } else {
@@ -217,7 +219,6 @@ for (const s of meta.sections) {
     add('part', s.section, s.folio, s.pdf_page);
   }
 }
-add('part', 'About the book', null, doc.numPages);
 function mark(p){
   document.getElementById('num').value = label(p);
   let best = null; for (const [pg, a] of items) if (pg <= p) best = a;
@@ -234,8 +235,13 @@ spread.onclick = () => { viewer.spreadMode = 2; spread.classList.add('on'); sing
 document.getElementById('zin').onclick = () => { viewer.currentScale *= 1.15; fit = viewer.currentScale; };
 document.getElementById('zout').onclick = () => { viewer.currentScale /= 1.15; fit = viewer.currentScale; };
 document.getElementById('num').onchange = e => { if (e.target.value.trim()) linkService.goToPage(rank(e.target.value)); };
-// « About » : la quatrième de couverture, dernière page du livre
-document.getElementById('about').onclick = e => { if (newTab(e)) return; e.preventDefault(); linkService.goToPage(doc.numPages); document.body.classList.remove('open'); };
+// « About » : la quatrième de couverture
+const aboutPage = (meta.sections.find(s => s.section === 'About the book') || { pdf_page: doc.numPages }).pdf_page;
+document.getElementById('about').onclick = e => { if (newTab(e)) return; e.preventDefault(); linkService.goToPage(aboutPage); document.body.classList.remove('open'); };
+// « The Making of » : dernier texte du livre
+const makingSec = meta.sections.find(s => s.section.startsWith('The Making of'));
+if (makingSec) document.getElementById('making').onclick = e => { if (newTab(e)) return; e.preventDefault(); linkService.goToPage(makingSec.pdf_page); document.body.classList.remove('open'); };
+else document.getElementById('making').remove();
 document.getElementById('menu').onclick = () => document.body.classList.toggle('open');
 addEventListener('resize', () => { if (typeof fit === 'string') viewer.currentScaleValue = fit; });
 addEventListener('keydown', e => {
