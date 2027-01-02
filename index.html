@@ -124,20 +124,30 @@ linkService.getDestinationHash = dest => {
 };
 // arrivée sur une entrée (bibliographie, glossaire, index, thésaurus) : quel que soit l'affichage (page, double
 // page), la page entière est montrée ; l'entrée visée est donc surlignée quelques secondes
+let retours = null, clique = null;              // clique : numéro, dans le PDF, du lien sur lequel on vient de cliquer
+const loadRetours = async () => retours ??= await fetch('retours.json?51a33467').then(r => r.json()).catch(() => ({}));
 const goDest = linkService.goToDestination.bind(linkService);
 linkService.goToDestination = async dest => {
   let d = dest;
   if (typeof d === 'string') d = await doc.getDestination(d);
-  if (!Array.isArray(d) || d[1]?.name !== 'XYZ' || typeof d[3] !== 'number') return goDest(dest);
+  const lien = clique; clique = null;
+  cible = null; document.querySelectorAll('.start, .mot').forEach(x => x.remove());
+  if (!Array.isArray(d)) return goDest(dest);
   const n = typeof d[0] === 'object' ? (await doc.getPageIndex(d[0])) + 1 : d[0] + 1;
+  if (d[1]?.name !== 'XYZ' || typeof d[3] !== 'number') {
+    linkService.goToPage(n);                   // la page entière ; au retour d'un index, la phrase concernée y est surlignée
+    const [p, t] = (lien && (await loadRetours())[lien]) ?? [];
+    if (t) { const l = placeCoupee(await loadText(), t, p); if (l) surligner(l); }
+    return;
+  }
   linkService.goToPage(n);                     // la page entière (ou la double page), comme on tourne une page
   let essais = 0;
-  const surligner = () => {
+  const marquer = () => {
     const pv = viewer.getPageView(n - 1); if (!pv?.div) return;
     const sc = pv.viewport.scale;
     const [, yb] = pv.viewport.convertToViewportPoint(0, d[3] - 16);   // ligne de base du début de l'entrée
     const spans = [...pv.div.querySelectorAll('.textLayer span')].filter(x => x.textContent.trim());
-    if (!spans.length && essais++ < 20) return setTimeout(surligner, 150);
+    if (!spans.length && essais++ < 20) return setTimeout(marquer, 150);
     const box = pv.div.getBoundingClientRect();
     // lignes de la page : haut, bas, marge gauche
     const L = [];
@@ -158,14 +168,15 @@ linkService.goToDestination = async dest => {
     f.style.top = top + 'px'; f.style.height = (bas - top) + 'px';
     pv.div.appendChild(f); setTimeout(() => f.remove(), 3400);
   };
-  setTimeout(surligner, 250);
+  setTimeout(marquer, 250);
 };
 container.addEventListener('click', e => {
+  clique = e.target.closest('.annotationLayer [data-annotation-id]')?.dataset.annotationId ?? null;
   if (newTab(e) && e.target.closest('.annotationLayer a[href^="#"]')) e.stopPropagation();   // le navigateur ouvre l'onglet
 }, true);
 
-const meta = await (await fetch('sections.json?eff4e6f4')).json();
-const doc = await pdfjsLib.getDocument('sex-machine.pdf?e8572268').promise;
+const meta = await (await fetch('sections.json?c5c02c4b')).json();
+const doc = await pdfjsLib.getDocument('sex-machine.pdf?fb04c7f7').promise;
 // numéros imprimés : le PDF porte ses étiquettes de page (i–vi pour le début, puis 1, 2…) ;
 // l'adresse #page=… et le champ « page » parlent en numéros imprimés, pdf.js en rangs de page
 const labels = await doc.getPageLabels();
@@ -447,6 +458,12 @@ function place(T, passage, page, [a, b]){
     fin = z + Math.min(30, phrase.length);
   }
   return morceaux(at, fin, page);
+}
+function placeCoupee(T, t, page){                        // phrase entière, même interrompue en bas de page par une note
+  const l = place(T, t, page, [0, t.length]); if (l) return l;
+  const fins = [...t.matchAll(/\s+/g)].map(m => m.index).reverse();
+  for (const k of fins) { const a = place(T, t.slice(0, k), page, [0, k]); if (a) return [...a, ...(place(T, t.slice(k), a.at(-1).page, [0, t.length - k]) ?? [])]; }
+  return null;
 }
 // mots du passage à marquer (mots de la recherche et mots très proches) : [début, fin] dans le texte du passage
 const aMarquer = (t, marques) => [...t.matchAll(/[\p{L}\p{N}]+(?:[-\u2010]\p{L}+)*/gu)].filter(m => marques.has(plat(m[0]))).map(m => [m.index, m.index + m[0].length]);
